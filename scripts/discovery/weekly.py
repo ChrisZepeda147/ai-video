@@ -1435,6 +1435,126 @@ def run_weekly_fill_all_owners(
     return {"day": day, "owners": results, "all_complete": all_complete}
 
 
+def week_backlog_through_date(day: date | None = None) -> date:
+    """Last calendar day included in current-week backlog (Sun of plan week)."""
+    return week_start_monday(day) + timedelta(days=6)
+
+
+def run_weekly_fill_backlog(
+    store,
+    *,
+    owner: str | None = None,
+    limit: int = VIDEOS_PER_DAY,
+    dry_run: bool = False,
+    wait_timeout_sec: int = 14_400,
+    through: date | None = None,
+) -> dict[str, Any]:
+    """Serial direct montage across incomplete days in the active plan week (no API daemon)."""
+    through_date = through or week_backlog_through_date()
+    owners = [normalize_owner(owner)] if owner else list(OWNERS)
+    weekly_reconcile_pipeline(store)
+    preflight = weekly_preflight()
+    if not dry_run and not preflight["ok"]:
+        return {
+            "complete": False,
+            "through": through_date.isoformat(),
+            "error": "; ".join(preflight["issues"]),
+            "preflight": preflight,
+            "submitted": [],
+            "days_processed": [],
+        }
+
+    if dry_run:
+        backlog_by_owner: dict[str, list[str]] = {}
+        for owner_norm in owners:
+            backlog_by_owner[owner_norm] = automation_calendar_days_to_fill(
+                store, owner=owner_norm, through=through_date
+            )
+        return {
+            "dry_run": True,
+            "through": through_date.isoformat(),
+            "backlog_by_owner": backlog_by_owner,
+            "complete": all(
+                week_automation_complete(store, owner=o, through=through_date) for o in owners
+            ),
+            "submitted": [],
+            "days_processed": [],
+        }
+
+    all_submitted: list[dict[str, str]] = []
+    days_processed: list[str] = []
+    max_passes = max(24, 7 * len(owners) * 8)
+    for _pass in range(max_passes):
+        if all(week_automation_complete(store, owner=o, through=through_date) for o in owners):
+            break
+        progress = False
+        for owner_norm in owners:
+            if week_automation_complete(store, owner=owner_norm, through=through_date):
+                continue
+            days = automation_calendar_days_to_fill(
+                store, owner=owner_norm, through=through_date
+            )
+            if not days:
+                continue
+            day = days[0]
+            result = run_weekly_due_batch(
+                store,
+                day=day,
+                owner=owner_norm,
+                limit=limit,
+                serial=True,
+                wait_complete=True,
+                retry_failed=True,
+                allow_manual=True,
+                wait_timeout_sec=wait_timeout_sec,
+            )
+            if result.get("error"):
+                return {
+                    "complete": False,
+                    "through": through_date.isoformat(),
+                    "error": result["error"],
+                    "submitted": all_submitted,
+                    "days_processed": days_processed,
+                    "last": result,
+                }
+            if result.get("deferred"):
+                return {
+                    "complete": False,
+                    "deferred": True,
+                    "reason": result.get("reason"),
+                    "through": through_date.isoformat(),
+                    "submitted": all_submitted,
+                    "days_processed": days_processed,
+                    "last_day": day,
+                    "owner": owner_norm,
+                }
+            days_processed.append(f"{owner_norm}:{day}")
+            all_submitted.extend(result.get("submitted") or [])
+            _append_fill_log(
+                f"backlog pass={_pass + 1} owner={owner_norm} day={day} "
+                f"batch_count={result.get('count', 0)} "
+                f"day_complete={day_fill_complete(store, day=day, owner=owner_norm)}"
+            )
+            progress = True
+        if not progress:
+            break
+
+    complete = all(
+        week_automation_complete(store, owner=o, through=through_date) for o in owners
+    )
+    out = {
+        "complete": complete,
+        "through": through_date.isoformat(),
+        "submitted": all_submitted,
+        "days_processed": days_processed,
+        "count": len(all_submitted),
+        "agent_model": "direct_montage",
+        "preflight": preflight,
+    }
+    write_last_run(out)
+    return out
+
+
 _automation_lock = None
 _automation_running = False
 _automation_thread = None
@@ -2855,21 +2975,21 @@ def run_weekly_due_batch(
 
     weekly_reconcile_pipeline(store)
     reconcile = reconcile_slots(store)
-    if production_queue_busy(store, owner=None, heal=True):
-        return {
-            "day": day,
-            "owner": owner_norm,
-            "submitted": [],
-            "count": 0,
-            "deferred": True,
-            "reason": "running_job",
-            "reconcile": reconcile,
-            "preflight": preflight,
-        }
-
     wait_complete = True
     submitted: list[dict[str, str]] = []
     deadline = _time.monotonic() + max(60, wait_timeout_sec)
+    if production_queue_busy(store, owner=None, heal=True):
+        if not _wait_for_production_idle(store, deadline=deadline):
+            return {
+                "day": day,
+                "owner": owner_norm,
+                "submitted": [],
+                "count": 0,
+                "deferred": True,
+                "reason": "running_job",
+                "reconcile": reconcile,
+                "preflight": preflight,
+            }
     retry_sleep = _slot_retry_sleep_sec()
 
     ordered = slots_for_calendar_day(store, day=day, owner=owner_norm)

@@ -24,6 +24,7 @@ from discovery.weekly import (
     normalize_owner,
     run_weekly_due_batch,
     run_weekly_fill_all_owners,
+    run_weekly_fill_backlog,
     run_weekly_fill_day,
     weekly_agent_model,
 )
@@ -72,6 +73,11 @@ def main() -> int:
         action="store_true",
         help="Run morning batch for each owner (chris + stephen), 3 slots each",
     )
+    parser.add_argument(
+        "--until-week-complete",
+        action="store_true",
+        help="Serial montage: oldest incomplete plan day through Sun until week done (no localhost)",
+    )
     args = parser.parse_args()
 
     if args.serial and args.parallel:
@@ -88,6 +94,44 @@ def main() -> int:
     owner = normalize_owner(args.owner) if args.owner else None
 
     load_env()
+    wait_sec = max(60, args.wait_timeout_minutes * 60)
+    if args.until_week_complete:
+        owner_for_backlog = normalize_owner(args.owner) if args.owner else None
+        if args.all_owners:
+            owner_for_backlog = None
+        store = DiscoveryStore(default_db_path())
+        try:
+            result = run_weekly_fill_backlog(
+                store,
+                owner=owner_for_backlog,
+                limit=args.limit,
+                dry_run=args.dry_run,
+                wait_timeout_sec=wait_sec,
+            )
+        finally:
+            store.close()
+        if result.get("error"):
+            print(f"Preflight failed: {result['error']}")
+            return 2
+        if result.get("dry_run"):
+            print(f"Week backlog through {result.get('through')}:")
+            for own, days in (result.get("backlog_by_owner") or {}).items():
+                print(f"  {own}: {days}")
+            return 0
+        if result.get("deferred"):
+            print(
+                f"Deferred ({result.get('reason')}): "
+                f"last={result.get('owner')} day={result.get('last_day')}"
+            )
+            return 1
+        print(
+            f"Week fill through {result.get('through')}: complete={result.get('complete')} "
+            f"renders={result.get('count', 0)} days={result.get('days_processed')}"
+        )
+        for item in result.get("submitted") or []:
+            print(f"  submitted {item['slot_id']} -> {item['job_key']}")
+        return 0 if result.get("complete") else 1
+
     store = DiscoveryStore(default_db_path())
     owners = list(OWNERS) if args.all_owners and not args.owner else ([owner] if owner else [None])
     exit_code = 0
@@ -117,7 +161,7 @@ def main() -> int:
                     dry_run=args.dry_run,
                     serial=serial,
                     wait_complete=args.wait_complete,
-                    wait_timeout_sec=max(60, args.wait_timeout_minutes * 60),
+                    wait_timeout_sec=wait_sec,
                     retry_failed=args.retry_failed or args.fill_day,
                     allow_manual=True,
                 )
