@@ -212,6 +212,7 @@ def build_agent_prompt(
             f"- Reuse advisory check: `python scripts/production_library_cli.py check-reuse --transcript \"...\"`",
             f"- Register video: `python scripts/register_production_video.py --help`",
             f"- List library: `python scripts/production_library_cli.py list`",
+            f"- URL list download into downloads/inbox: `python scripts/source_inbox_download.py`",
             "",
             f"Project root: {root.as_posix()}",
         ]
