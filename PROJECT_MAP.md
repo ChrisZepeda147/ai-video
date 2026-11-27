@@ -25,6 +25,7 @@ Short-form video factory. Python pipelines find reference videos, build motivati
 | `web/lib/types.ts`, `web/lib/nav.ts` | Shared TS types, sidebar items |
 | `scripts/discovery/` | Core Python package: store, catalog, jobs, weekly, publishing, analytics |
 | `scripts/*.py` (top level) | Pipeline programs (`broll_*`, `montage_*`, `motivation_*`, `speech_*`, `imessage_*`, `build_*`) |
+| `scripts/finished_montage.py` | Simple montage: one audio + 2–3s B-roll cuts from `caption-clean/finished/`, no quality gates |
 | `scripts/source_inbox/` | URL-list downloader into `downloads/inbox/` |
 | `scripts/*.ps1` | Start/stop dev, weekly scheduled task, brother sync, pause production |
 | `discovery/schema.sql` | SQLite schema (source of truth) |
@@ -86,6 +87,7 @@ Discovery: `/discover` → `POST /api/discovery/discover` → `engine.run_multi_
 | `check_reuse` | `scripts/discovery/production_library.py` | Blocks reused speech/B-roll | Also `content_reuse.py`, `content/used.json` |
 | `pull_and_import` | `scripts/discovery/shared_library.py` | Import brother packages | Owner from `SHARED_LIBRARY_EXPORT_OWNER` |
 | `run_brother_sync_tick` | `scripts/discovery/brother_code_sync.py` | Auto pull code | Only if `BROTHER_AUTO_PULL` / auto sync on |
+| `Segment_Build`, `Video_Render` | `scripts/finished_montage.py` | Plan cuts (least-used clips first), render 1080x1920 | Skips the audio's paired clip; usage in `data/finished_used.json` |
 | `publish_job` | `scripts/discovery/publishing/jobs.py` | Upload one job | `DISCOVERY_PUBLISH_DRY_RUN` |
 
 ## 6. Config / state / storage
@@ -105,4 +107,5 @@ Discovery: `/discover` → `POST /api/discovery/discover` → `engine.run_multi_
 - No content reuse: check `content_reuse.py list` / `check_reuse` before new stories or B-roll.
 - New identifiers use `Subject_Action` naming (`.cursor/rules/subject-action-naming.mdc`); older code is snake_case.
 - `web/AGENTS.md`: Next.js version has breaking changes; read its docs before editing web code.
+- Clean B-roll + audio pairs: `caption-clean/finished/<Category>/<Make>/<name>.mp4|.mp3` (mp4 silent, mp3 is its audio). Use `finished_montage.py`, not the `broll_*` gates (false positives).
 - Pause all production: `npm run pause-production`.
