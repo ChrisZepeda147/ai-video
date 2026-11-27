@@ -26,7 +26,7 @@ Short-form video factory. Python pipelines mix stripped audio with the Dark Luxu
 | `scripts/discovery/` | Core Python package: store, catalog, jobs, weekly, publishing, analytics |
 | `scripts/*.py` (top level) | Pipeline programs (`mix_montage`, `speech_*`, `imessage_*`, `build_*`; `broll_*`, `montage_*`, `motivation_*` legacy) |
 | `scripts/mix_montage.py` | **Default montage.** Any audio (`library/audio/`) + any Dark Luxury clips (`library/broll/`), optional LUT, saves `.plan.json` |
-| `library/` | Gitignored media: `broll/` (430 Dark Luxury 4K vertical clips), `luts/`, `audio/` (435 stripped mp3s), `_retired/` (old B-roll) |
+| `library/` | Gitignored media: `broll/` (430 Dark Luxury 4K vertical clips), `luts/`, `audio/` (435 stripped mp3s) |
 | `scripts/source_inbox/` | URL-list downloader into `downloads/inbox/` |
 | `scripts/*.ps1` | Start/stop dev, weekly scheduled task, brother sync, pause production |
 | `discovery/schema.sql` | SQLite schema (source of truth) |
@@ -110,5 +110,5 @@ Discovery: `/discover` → `POST /api/discovery/discover` → `engine.run_multi_
 - `web/AGENTS.md`: Next.js version has breaking changes; read its docs before editing web code.
 - B-roll default: `library/broll/Dark Luxury (N).mp4`, picked by N. Audio: `library/audio/<name>.mp3`. Build with `mix_montage.py`.
 - YouTube B-roll scraping is retired. `broll_*`, `build_motivation_job.py --broll-query` are legacy (still imported by weekly/direct montage). Speech download (`speech_*`) stays.
-- `caption-clean/finished/` and `old videos/` are empty; old clips are in `library/_retired/`.
+- `caption-clean/finished/` and `old videos/` are empty; old B-roll was deleted 2026-11-27.
 - Pause all production: `npm run pause-production`.
