@@ -225,11 +225,11 @@ def Segment_Build(
     Segment_List: list[Segment_Plan] = []
     Filled_Sec = 0.0
     Clip_Index = 0
-    while Filled_Sec < Total_Sec:
+    while Filled_Sec < Total_Sec + 0.4:
         Clip_Path = Clip_Order[Clip_Index % len(Clip_Order)]
         Clip_Index += 1
         Clip_Sec = Durations.Duration_Get(Clip_Path)
-        Length_Sec = min(Rng.uniform(Args_Value.cut_min, Args_Value.cut_max), Clip_Sec - 0.1, Total_Sec - Filled_Sec + 0.2)
+        Length_Sec = min(Rng.uniform(Args_Value.cut_min, Args_Value.cut_max), Clip_Sec - 0.1, Total_Sec - Filled_Sec + 0.6)
         if Length_Sec < 0.5:
             if Clip_Index > len(Clip_Order) * 4:
                 raise SystemExit("Clips too short to fill the audio.")
@@ -285,8 +285,8 @@ def Video_Render(Plan_Value: Mix_Plan, Output_Path: Path) -> None:
                 "-f", "concat", "-safe", "0", "-i", str(List_Path),
                 "-i", Plan_Value.Audio_Path,
                 "-map", "0:v", "-map", "1:a",
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-                "-shortest", "-movflags", "+faststart",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-c:a", "aac", "-b:a", "192k",
+                "-t", str(Plan_Value.Audio_Sec), "-movflags", "+faststart",
                 str(Output_Path),
             ],
             check=True,
