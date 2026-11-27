@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+"""Mix and match: any audio from library/audio + any B-roll from library/broll.
+
+B-roll is the Dark Luxury pack (clips named "Dark Luxury (N).mp4", picked by N).
+Audio is the stripped-video mp3s (picked by name, part of a name, or any file path).
+
+    python scripts/mix_montage.py list-audio --search night
+    python scripts/mix_montage.py list-clips
+    python scripts/mix_montage.py make                                   # random unused audio, all clips
+    python scripts/mix_montage.py make --audio "Evening" --clips 12,45,100-120
+    python scripts/mix_montage.py make --audio "Evening" --audio "Freedom" --clips 1-50 --clip-count 15
+    python scripts/mix_montage.py make --count 5 --lut "Dark Luxury (2)"  # 5 videos, 5 fresh audios
+    python scripts/mix_montage.py make --plan downloads/mixes/2026-11-27/evening.plan.json   # re-render a saved mix
+
+Every render writes <name>.plan.json next to the mp4. Edit it (swap clips, starts, lengths) and pass --plan.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import asdict, dataclass
+from datetime import date
+from pathlib import Path
+
+Project_Root = Path(__file__).resolve().parent.parent
+Library_Root = Project_Root / "library"
+Broll_Root = Library_Root / "broll"
+Audio_Root = Library_Root / "audio"
+Lut_Root = Library_Root / "luts"
+Output_Root = Project_Root / "downloads" / "mixes"
+Used_Path = Project_Root / "data" / "mix_used.json"
+Duration_Cache_Path = Project_Root / "data" / "mix_duration_cache.json"
+
+Frame_Width = 1080
+Frame_Height = 1920
+Frame_Rate = 30
+Audio_Exts = {".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg"}
+Clip_Number_Re = re.compile(r"\((\d+)\)")
+
+
+@dataclass
+class Segment_Plan:
+    Clip_Name: str
+    Start_Sec: float
+    Length_Sec: float
+
+
+@dataclass
+class Mix_Plan:
+    Audio_Path: str
+    Audio_Sec: float
+    Lut_Name: str | None
+    Segments: list[Segment_Plan]
+
+
+# ---------- tools ----------
+
+
+def Toolchain_Apply() -> None:
+    sys.path.insert(0, str(Project_Root / "scripts"))
+    try:
+        from toolchain_env import apply_to_os_environ
+
+        apply_to_os_environ()
+    except ImportError:
+        pass
+
+
+def Json_Load(File_Path: Path, Default_Value: dict) -> dict:
+    if not File_Path.is_file():
+        return Default_Value
+    return json.loads(File_Path.read_text(encoding="utf-8"))
+
+
+def Json_Save(File_Path: Path, Data_Value: dict) -> None:
+    File_Path.parent.mkdir(parents=True, exist_ok=True)
+    File_Path.write_text(json.dumps(Data_Value, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+class Duration_Cache:
+    def __init__(self) -> None:
+        self.Cache_Data = Json_Load(Duration_Cache_Path, {})
+        self.Cache_Dirty = False
+
+    def Duration_Get(self, Media_Path: Path) -> float:
+        Cache_Key = f"{Media_Path.name}|{Media_Path.stat().st_size}"
+        if Cache_Key not in self.Cache_Data:
+            Probe_Out = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(Media_Path)],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.Cache_Data[Cache_Key] = float(Probe_Out.stdout.strip())
+            self.Cache_Dirty = True
+        return self.Cache_Data[Cache_Key]
+
+    def Cache_Save(self) -> None:
+        if self.Cache_Dirty:
+            Json_Save(Duration_Cache_Path, self.Cache_Data)
+
+
+def Used_Load() -> dict:
+    Used_Data = Json_Load(Used_Path, {})
+    Used_Data.setdefault("Audio_Used", [])
+    Used_Data.setdefault("Clip_Uses", {})
+    return Used_Data
+
+
+# ---------- library lookups ----------
+
+
+def Clip_Number(Clip_Path: Path) -> int | None:
+    Number_Match = Clip_Number_Re.search(Clip_Path.stem)
+    return int(Number_Match.group(1)) if Number_Match else None
+
+
+def Clip_All() -> list[Path]:
+    Clip_List = [c for c in Broll_Root.rglob("*.mp4")]
+    return sorted(Clip_List, key=lambda c: (Clip_Number(c) or 10**9, c.name))
+
+
+def Clip_Select(Clip_Spec: str | None) -> list[Path]:
+    """Spec: '12,45,100-120' (numbers), names/parts of names, or empty for all."""
+    Clip_List = Clip_All()
+    if not Clip_List:
+        raise SystemExit(f"No clips in {Broll_Root}")
+    if not Clip_Spec:
+        return Clip_List
+    By_Number = {Clip_Number(c): c for c in Clip_List}
+    Picked_List: list[Path] = []
+    for Spec_Part in (p.strip() for p in Clip_Spec.split(",") if p.strip()):
+        Range_Match = re.fullmatch(r"(\d+)\s*-\s*(\d+)", Spec_Part)
+        if Range_Match:
+            Range_Low, Range_High = sorted((int(Range_Match.group(1)), int(Range_Match.group(2))))
+            Picked_List += [By_Number[n] for n in range(Range_Low, Range_High + 1) if n in By_Number]
+        elif Spec_Part.isdigit():
+            if int(Spec_Part) not in By_Number:
+                raise SystemExit(f"No clip number {Spec_Part}")
+            Picked_List.append(By_Number[int(Spec_Part)])
+        else:
+            Name_Match = [c for c in Clip_List if Spec_Part.lower() in c.stem.lower()]
+            if not Name_Match:
+                raise SystemExit(f"No clip matching {Spec_Part!r}")
+            Picked_List += Name_Match
+    return list(dict.fromkeys(Picked_List))
+
+
+def Audio_All() -> list[Path]:
+    return sorted(a for a in Audio_Root.rglob("*") if a.suffix.lower() in Audio_Exts)
+
+
+def Audio_Key(Audio_Path: Path) -> str:
+    try:
+        return Audio_Path.resolve().relative_to(Audio_Root.resolve()).as_posix()
+    except ValueError:
+        return Audio_Path.resolve().as_posix()
+
+
+def Audio_Find(Audio_Name: str) -> Path:
+    Direct_Path = Path(Audio_Name)
+    if Direct_Path.is_file():
+        return Direct_Path
+    Audio_List = Audio_All()
+    Exact_Match = [a for a in Audio_List if a.stem.lower() == Audio_Name.lower()]
+    if Exact_Match:
+        return Exact_Match[0]
+    Part_Match = [a for a in Audio_List if Audio_Name.lower() in a.stem.lower()]
+    if len(Part_Match) == 1:
+        return Part_Match[0]
+    if not Part_Match:
+        raise SystemExit(f"No audio matching {Audio_Name!r}. Try: list-audio --search ...")
+    Match_Names = ", ".join(a.stem for a in Part_Match[:10])
+    raise SystemExit(f"{len(Part_Match)} audios match {Audio_Name!r}: {Match_Names}. Be more specific.")
+
+
+def Audio_Fresh_Pick(Count_Value: int, Used_Data: dict, Allow_Reuse: bool, Rng: random.Random) -> list[Path]:
+    Audio_List = Audio_All()
+    Used_Set = set() if Allow_Reuse else set(Used_Data["Audio_Used"])
+    Fresh_List = [a for a in Audio_List if Audio_Key(a) not in Used_Set]
+    if len(Fresh_List) < Count_Value:
+        raise SystemExit(f"Only {len(Fresh_List)} unused audios left. Pass --allow-reuse or fewer --count.")
+    return Rng.sample(Fresh_List, Count_Value)
+
+
+def Lut_Find(Lut_Name: str | None) -> Path | None:
+    if not Lut_Name or Lut_Name.lower() == "none":
+        return None
+    Lut_List = sorted(l for l in Lut_Root.rglob("*") if l.suffix.lower() == ".cube")
+    Lut_Match = [l for l in Lut_List if l.stem.lower() == Lut_Name.lower()] or [
+        l for l in Lut_List if Lut_Name.lower() in l.stem.lower()
+    ]
+    if not Lut_Match:
+        raise SystemExit(f"No LUT matching {Lut_Name!r}. Have: {', '.join(l.stem for l in Lut_List)}")
+    return Lut_Match[0]
+
+
+# ---------- planning + render ----------
+
+
+def Segment_Build(
+    Clip_Pool: list[Path],
+    Total_Sec: float,
+    Args_Value: argparse.Namespace,
+    Used_Data: dict,
+    Durations: Duration_Cache,
+    Rng: random.Random,
+) -> list[Segment_Plan]:
+    Clip_Uses = Used_Data["Clip_Uses"]
+    if Args_Value.order == "given":
+        Clip_Order = list(Clip_Pool)
+    else:
+        Clip_Order = sorted(Clip_Pool, key=lambda c: (Clip_Uses.get(c.name, 0), Rng.random()))
+    if Args_Value.clip_count:
+        Clip_Order = Clip_Order[: Args_Value.clip_count]
+        if Args_Value.order != "given":
+            Rng.shuffle(Clip_Order)
+    Segment_List: list[Segment_Plan] = []
+    Filled_Sec = 0.0
+    Clip_Index = 0
+    while Filled_Sec < Total_Sec:
+        Clip_Path = Clip_Order[Clip_Index % len(Clip_Order)]
+        Clip_Index += 1
+        Clip_Sec = Durations.Duration_Get(Clip_Path)
+        Length_Sec = min(Rng.uniform(Args_Value.cut_min, Args_Value.cut_max), Clip_Sec - 0.1, Total_Sec - Filled_Sec + 0.2)
+        if Length_Sec < 0.5:
+            if Clip_Index > len(Clip_Order) * 4:
+                raise SystemExit("Clips too short to fill the audio.")
+            continue
+        Start_Sec = Rng.uniform(0.0, max(0.0, Clip_Sec - Length_Sec - 0.05))
+        Segment_List.append(Segment_Plan(Clip_Path.name, round(Start_Sec, 3), round(Length_Sec, 3)))
+        Filled_Sec += Length_Sec
+    return Segment_List
+
+
+def Video_Filter(Lut_Path: Path | None) -> str:
+    Filter_Text = (
+        f"scale={Frame_Width}:{Frame_Height}:force_original_aspect_ratio=increase,"
+        f"crop={Frame_Width}:{Frame_Height},setsar=1,fps={Frame_Rate}"
+    )
+    if Lut_Path:
+        Lut_Escaped = Lut_Path.as_posix().replace(":", r"\:").replace("'", r"\'")
+        Filter_Text += f",lut3d='{Lut_Escaped}'"
+    return Filter_Text + ",format=yuv420p"
+
+
+def Video_Render(Plan_Value: Mix_Plan, Output_Path: Path) -> None:
+    """Encode each cut to a small 1080x1920 part, then concat + add audio (keeps RAM low on 4K sources)."""
+    Clip_Lookup = {c.name: c for c in Clip_All()}
+    Lut_Path = Lut_Find(Plan_Value.Lut_Name)
+    Filter_Text = Video_Filter(Lut_Path)
+    Work_Dir = Path(tempfile.mkdtemp(prefix="mix_"))
+    try:
+        Part_Lines = []
+        for Part_Index, Segment_Item in enumerate(Plan_Value.Segments):
+            Clip_Path = Clip_Lookup.get(Segment_Item.Clip_Name)
+            if not Clip_Path:
+                raise SystemExit(f"Clip not in library: {Segment_Item.Clip_Name}")
+            Part_Path = Work_Dir / f"part_{Part_Index:04d}.mp4"
+            print(f"  part {Part_Index + 1}/{len(Plan_Value.Segments)}  {Segment_Item.Clip_Name}", flush=True)
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-ss", str(Segment_Item.Start_Sec), "-t", str(Segment_Item.Length_Sec), "-i", str(Clip_Path),
+                    "-an", "-vf", Filter_Text,
+                    "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+                    str(Part_Path),
+                ],
+                check=True,
+            )
+            Part_Lines.append(f"file '{Part_Path.as_posix()}'")
+        List_Path = Work_Dir / "parts.txt"
+        List_Path.write_text("\n".join(Part_Lines), encoding="utf-8")
+        Output_Path.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "concat", "-safe", "0", "-i", str(List_Path),
+                "-i", Plan_Value.Audio_Path,
+                "-map", "0:v", "-map", "1:a",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                "-shortest", "-movflags", "+faststart",
+                str(Output_Path),
+            ],
+            check=True,
+        )
+    finally:
+        shutil.rmtree(Work_Dir, ignore_errors=True)
+
+
+def Plan_Load(Plan_Path: Path) -> Mix_Plan:
+    Plan_Data = json.loads(Plan_Path.read_text(encoding="utf-8"))
+    return Mix_Plan(
+        Audio_Path=Plan_Data["Audio_Path"],
+        Audio_Sec=Plan_Data["Audio_Sec"],
+        Lut_Name=Plan_Data.get("Lut_Name"),
+        Segments=[Segment_Plan(**s) for s in Plan_Data["Segments"]],
+    )
+
+
+def Slug_Make(Text_Value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", Text_Value.lower()).strip("-")[:60] or "mix"
+
+
+def Output_Path_Pick(Args_Value: argparse.Namespace, Audio_Path: Path, Mix_Index: int, Mix_Total: int) -> Path:
+    if Args_Value.out and Mix_Total == 1:
+        return Path(Args_Value.out)
+    Out_Dir = Path(Args_Value.out) if Args_Value.out else Output_Root / date.today().isoformat()
+    Base_Path = Out_Dir / f"{Slug_Make(Audio_Path.stem)}.mp4"
+    Suffix_Index = 2
+    while Base_Path.exists():
+        Base_Path = Out_Dir / f"{Slug_Make(Audio_Path.stem)}-{Suffix_Index}.mp4"
+        Suffix_Index += 1
+    return Base_Path
+
+
+def Plan_Print(Plan_Value: Mix_Plan) -> None:
+    Clip_Set = {s.Clip_Name for s in Plan_Value.Segments}
+    print(f"Audio: {Path(Plan_Value.Audio_Path).name} ({Plan_Value.Audio_Sec:.1f}s)  LUT: {Plan_Value.Lut_Name or 'none'}")
+    print(f"Segments: {len(Plan_Value.Segments)} from {len(Clip_Set)} clips")
+    for Segment_Item in Plan_Value.Segments:
+        print(f"  {Segment_Item.Start_Sec:7.2f} +{Segment_Item.Length_Sec:4.2f}s  {Segment_Item.Clip_Name}")
+
+
+def Mix_Finish(Plan_Value: Mix_Plan, Output_Path: Path, Args_Value: argparse.Namespace, Used_Data: dict) -> None:
+    Video_Render(Plan_Value, Output_Path)
+    Plan_Data = asdict(Plan_Value)
+    Json_Save(Output_Path.with_suffix(".plan.json"), Plan_Data)
+    print(f"Wrote {Output_Path}")
+    if Args_Value.no_mark:
+        return
+    Audio_Used_Key = Audio_Key(Path(Plan_Value.Audio_Path))
+    if Audio_Used_Key not in Used_Data["Audio_Used"]:
+        Used_Data["Audio_Used"].append(Audio_Used_Key)
+    for Segment_Item in Plan_Value.Segments:
+        Used_Data["Clip_Uses"][Segment_Item.Clip_Name] = Used_Data["Clip_Uses"].get(Segment_Item.Clip_Name, 0) + 1
+    Json_Save(Used_Path, Used_Data)
+
+
+# ---------- commands ----------
+
+
+def Command_List_Audio(Args_Value: argparse.Namespace) -> int:
+    Used_Set = set(Used_Load()["Audio_Used"])
+    Durations = Duration_Cache()
+    for Audio_Path in Audio_All():
+        if Args_Value.search and Args_Value.search.lower() not in Audio_Path.stem.lower():
+            continue
+        Is_Used = Audio_Key(Audio_Path) in Used_Set
+        if Args_Value.unused and Is_Used:
+            continue
+        Length_Text = f"{Durations.Duration_Get(Audio_Path):6.1f}s" if Args_Value.durations else ""
+        print(f"{'used ' if Is_Used else '     '}{Length_Text}  {Audio_Path.stem}")
+    Durations.Cache_Save()
+    return 0
+
+
+def Command_List_Clips(Args_Value: argparse.Namespace) -> int:
+    Clip_Uses = Used_Load()["Clip_Uses"]
+    Durations = Duration_Cache()
+    for Clip_Path in Clip_Select(Args_Value.clips):
+        Length_Text = f"{Durations.Duration_Get(Clip_Path):6.1f}s" if Args_Value.durations else ""
+        print(f"{Clip_Number(Clip_Path) or '-':>5}  uses={Clip_Uses.get(Clip_Path.name, 0):<3} {Length_Text}  {Clip_Path.name}")
+    Durations.Cache_Save()
+    Lut_List = sorted(l.stem for l in Lut_Root.rglob("*") if l.suffix.lower() == ".cube")
+    print(f"\nLUTs: {', '.join(Lut_List) or 'none'}")
+    return 0
+
+
+def Command_Make(Args_Value: argparse.Namespace) -> int:
+    Used_Data = Used_Load()
+    if Args_Value.plan:
+        Plan_Value = Plan_Load(Path(Args_Value.plan))
+        if Args_Value.lut:
+            Plan_Value.Lut_Name = None if Args_Value.lut.lower() == "none" else Args_Value.lut
+        Plan_Print(Plan_Value)
+        if not Args_Value.dry_run:
+            Out_Path = Path(Args_Value.out) if Args_Value.out else Path(Args_Value.plan).with_name(Path(Args_Value.plan).name.replace(".plan.json", "-v2.mp4"))
+            Mix_Finish(Plan_Value, Out_Path, Args_Value, Used_Data)
+        return 0
+
+    Rng = random.Random(Args_Value.seed)
+    if Args_Value.audio:
+        Audio_List = [Audio_Find(a) for a in Args_Value.audio]
+    else:
+        Audio_List = Audio_Fresh_Pick(Args_Value.count, Used_Data, Args_Value.allow_reuse, Rng)
+    Clip_Pool = Clip_Select(Args_Value.clips)
+    Lut_Find(Args_Value.lut)
+    Durations = Duration_Cache()
+    try:
+        for Mix_Index, Audio_Path in enumerate(Audio_List):
+            Audio_Sec = Durations.Duration_Get(Audio_Path)
+            Segment_List = Segment_Build(Clip_Pool, Audio_Sec, Args_Value, Used_Data, Durations, Rng)
+            Plan_Value = Mix_Plan(str(Audio_Path.resolve()), round(Audio_Sec, 3), Args_Value.lut, Segment_List)
+            print(f"\n=== Mix {Mix_Index + 1}/{len(Audio_List)}")
+            Plan_Print(Plan_Value)
+            if Args_Value.dry_run:
+                continue
+            Output_Path = Output_Path_Pick(Args_Value, Audio_Path, Mix_Index, len(Audio_List))
+            Mix_Finish(Plan_Value, Output_Path, Args_Value, Used_Data)
+    finally:
+        Durations.Cache_Save()
+    return 0
+
+
+def Args_Parse(Argv: list[str] | None) -> argparse.Namespace:
+    Parser_Main = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    Sub_Parsers = Parser_Main.add_subparsers(dest="command", required=True)
+
+    Audio_Parser = Sub_Parsers.add_parser("list-audio", help="List audios in library/audio")
+    Audio_Parser.add_argument("--search")
+    Audio_Parser.add_argument("--unused", action="store_true")
+    Audio_Parser.add_argument("--durations", action="store_true", help="Show lengths (probes each file once)")
+
+    Clips_Parser = Sub_Parsers.add_parser("list-clips", help="List B-roll clips and LUTs")
+    Clips_Parser.add_argument("--clips", help="Filter, e.g. 1-50 or a name part")
+    Clips_Parser.add_argument("--durations", action="store_true")
+
+    Make_Parser = Sub_Parsers.add_parser("make", help="Render one or more mixes")
+    Make_Parser.add_argument("--audio", action="append", help="Audio name, part of a name, or path. Repeat for one video per audio")
+    Make_Parser.add_argument("--count", type=int, default=1, help="Without --audio: how many videos (fresh audio each)")
+    Make_Parser.add_argument("--clips", help="Clip numbers/ranges/names, e.g. 12,45,100-120 (default all)")
+    Make_Parser.add_argument("--clip-count", type=int, help="Use only N clips from the selection")
+    Make_Parser.add_argument("--order", choices=["random", "given"], default="random", help="given = use clips in --clips order")
+    Make_Parser.add_argument("--cut-min", type=float, default=2.0)
+    Make_Parser.add_argument("--cut-max", type=float, default=3.0)
+    Make_Parser.add_argument("--lut", help="LUT name from library/luts (default none)")
+    Make_Parser.add_argument("--plan", help="Re-render a saved .plan.json (edit it to swap clips)")
+    Make_Parser.add_argument("--seed", type=int)
+    Make_Parser.add_argument("--out", help="Output .mp4 (one mix) or folder (several)")
+    Make_Parser.add_argument("--allow-reuse", action="store_true", help="Random pick may choose used audio")
+    Make_Parser.add_argument("--dry-run", action="store_true", help="Print plan only")
+    Make_Parser.add_argument("--no-mark", action="store_true", help="Do not record audio/clips as used")
+    return Parser_Main.parse_args(Argv)
+
+
+def main(Argv: list[str] | None = None) -> int:
+    Args_Value = Args_Parse(Argv)
+    Toolchain_Apply()
+    Command_Map = {"list-audio": Command_List_Audio, "list-clips": Command_List_Clips, "make": Command_Make}
+    return Command_Map[Args_Value.command](Args_Value)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

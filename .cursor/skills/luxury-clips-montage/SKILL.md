@@ -1,9 +1,24 @@
 ---
 name: luxury-clips-montage
-description: Builds 9:16 motivational montages from shuffled YouTube B-roll clips with dark-luxury charcoal grade, speech audio, and DrivenVisuals phrase captions by default. Reuse of prior sources is allowed by default — check production library for context. Use when the user wants a luxury car/video montage, dark filter over YouTube clips, motivational speech over B-roll, or to recreate the car-luxury / Tate-style video workflow.
+description: Builds 9:16 motivational montages by mixing library audio (library/audio) with the Dark Luxury B-roll pack (library/broll) via scripts/mix_montage.py. YouTube is only for speech/audio, never B-roll. Reuse of prior sources is allowed by default — check production library for context. Use when the user wants a luxury car/video montage, dark filter over YouTube clips, motivational speech over B-roll, or to recreate the car-luxury / Tate-style video workflow.
 ---
 
 # Luxury clips montage
+
+**Default (use this):** `scripts/mix_montage.py`. B-roll = `library/broll/Dark Luxury (N).mp4` (430 clips). Audio = `library/audio/*.mp3`. No YouTube B-roll search or download.
+
+```powershell
+python scripts/mix_montage.py list-audio --search night --unused
+python scripts/mix_montage.py list-clips
+python scripts/mix_montage.py make --audio "Evening" --clips 12,45,100-120 --lut "Dark Luxury (2)"
+python scripts/mix_montage.py make --count 3                      # 3 videos, fresh audio each, all clips
+python scripts/mix_montage.py make --plan downloads/mixes/<date>/<name>.plan.json   # re-render edited plan
+```
+
+Output: `downloads/mixes/<date>/<audio>.mp4` + `.plan.json`. Usage tracked in `data/mix_used.json` (unused audio first, least-used clips first).
+
+## Legacy (YouTube B-roll, retired)
+
 
 One script. Do not search, download, pick durations, clean, read `content/used.json`, or dump job logs.
 

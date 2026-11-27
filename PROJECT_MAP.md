@@ -4,7 +4,7 @@ AI table of contents. Read first, trust it, open only what it points to. Folder-
 
 ## 1. What it is
 
-Short-form video factory. Python pipelines find reference videos, build motivation montages (speech + B-roll), iMessage stories, stills and text clips, then register finished videos and publish them to YouTube / TikTok / Instagram / Facebook. A FastAPI backend wraps the Python `discovery` package over one SQLite DB. A Next.js dashboard in `web/` drives it. Plain-English commands from the site run through Cursor Agent CLI. Stephen and Chris share code and finished packages through two GitHub remotes.
+Short-form video factory. Python pipelines mix stripped audio with the Dark Luxury B-roll library (`scripts/mix_montage.py`, default montage; YouTube is used only for speech/audio), build iMessage stories, stills and text clips, then register finished videos and publish them to YouTube / TikTok / Instagram / Facebook. A FastAPI backend wraps the Python `discovery` package over one SQLite DB. A Next.js dashboard in `web/` drives it. Plain-English commands from the site run through Cursor Agent CLI. Stephen and Chris share code and finished packages through two GitHub remotes.
 
 - Run all: `npm run dev` (→ `scripts/start-dev.ps1`: API on :8000 + dashboard on :3000).
 - API only: `python -m uvicorn api.main:app --reload --port 8000` from repo root.
@@ -24,8 +24,9 @@ Short-form video factory. Python pipelines find reference videos, build motivati
 | `web/lib/api.ts` | All fetches to the API (`DEFAULT_API_URL` :8000, 5s timeout) |
 | `web/lib/types.ts`, `web/lib/nav.ts` | Shared TS types, sidebar items |
 | `scripts/discovery/` | Core Python package: store, catalog, jobs, weekly, publishing, analytics |
-| `scripts/*.py` (top level) | Pipeline programs (`broll_*`, `montage_*`, `motivation_*`, `speech_*`, `imessage_*`, `build_*`) |
-| `scripts/finished_montage.py` | Simple montage: one audio + 2–3s B-roll cuts from `caption-clean/finished/`, no quality gates |
+| `scripts/*.py` (top level) | Pipeline programs (`mix_montage`, `speech_*`, `imessage_*`, `build_*`; `broll_*`, `montage_*`, `motivation_*` legacy) |
+| `scripts/mix_montage.py` | **Default montage.** Any audio (`library/audio/`) + any Dark Luxury clips (`library/broll/`), optional LUT, saves `.plan.json` |
+| `library/` | Gitignored media: `broll/` (430 Dark Luxury 4K vertical clips), `luts/`, `audio/` (435 stripped mp3s), `_retired/` (old B-roll) |
 | `scripts/source_inbox/` | URL-list downloader into `downloads/inbox/` |
 | `scripts/*.ps1` | Start/stop dev, weekly scheduled task, brother sync, pause production |
 | `discovery/schema.sql` | SQLite schema (source of truth) |
@@ -87,7 +88,7 @@ Discovery: `/discover` → `POST /api/discovery/discover` → `engine.run_multi_
 | `check_reuse` | `scripts/discovery/production_library.py` | Blocks reused speech/B-roll | Also `content_reuse.py`, `content/used.json` |
 | `pull_and_import` | `scripts/discovery/shared_library.py` | Import brother packages | Owner from `SHARED_LIBRARY_EXPORT_OWNER` |
 | `run_brother_sync_tick` | `scripts/discovery/brother_code_sync.py` | Auto pull code | Only if `BROTHER_AUTO_PULL` / auto sync on |
-| `Segment_Build`, `Video_Render` | `scripts/finished_montage.py` | Plan cuts (least-used clips first), render 1080x1920 | Skips the audio's paired clip; usage in `data/finished_used.json` |
+| `Clip_Select`, `Segment_Build`, `Video_Render` | `scripts/mix_montage.py` | Parse clip spec (`12,45,100-120`), plan cuts (least-used first), encode each cut to 1080x1920 then concat + audio | Usage `data/mix_used.json`; durations cached `data/mix_duration_cache.json`; `--plan` re-renders an edited plan |
 | `publish_job` | `scripts/discovery/publishing/jobs.py` | Upload one job | `DISCOVERY_PUBLISH_DRY_RUN` |
 
 ## 6. Config / state / storage
@@ -96,7 +97,7 @@ Discovery: `/discover` → `POST /api/discovery/discover` → `engine.run_multi_
 - API env: `DISCOVERY_API_CORS_ORIGINS` (default localhost:3000). Web env: `web/.env.local` (copy of `web/.env.example`).
 - DB: SQLite `data/discovery/catalog.sqlite`, schema `discovery/schema.sql`. Main tables: `reference_videos`, `reference_analyses`, `concepts`, `source_media`, `generation_jobs`, `production_projects`, `visual_assets`, `production_library_videos`, `production_video_components`, `production_visual_packs`, `cursor_command_jobs`, `weekly_plans`, `weekly_slots`, `publishing_accounts`, `publishing_jobs`, `analytics_post_*`, `pilot_batches`.
 - Files: `data/cursor_command_jobs/cmd_N/`, `data/generation_jobs/job_N/`, `data/logs/` (`weekly-7am.log`, `weekly-fill.log`, `api-dev.log`), `data/publishing/` (tokens), `data/source_browser_profile/`.
-- Media: `downloads/motivational/<date>/<job>/` (job), `downloads/production_library/`, `downloads/inbox/`.
+- Media: `library/` (B-roll, LUTs, audio), `downloads/mixes/<date>/` (mix renders + plans), `downloads/motivational/<date>/<job>/` (legacy job), `downloads/production_library/`, `downloads/inbox/`.
 
 ## 7. Conventions & gotchas
 
@@ -107,5 +108,7 @@ Discovery: `/discover` → `POST /api/discovery/discover` → `engine.run_multi_
 - No content reuse: check `content_reuse.py list` / `check_reuse` before new stories or B-roll.
 - New identifiers use `Subject_Action` naming (`.cursor/rules/subject-action-naming.mdc`); older code is snake_case.
 - `web/AGENTS.md`: Next.js version has breaking changes; read its docs before editing web code.
-- Clean B-roll + audio pairs: `caption-clean/finished/<Category>/<Make>/<name>.mp4|.mp3` (mp4 silent, mp3 is its audio). Use `finished_montage.py`, not the `broll_*` gates (false positives).
+- B-roll default: `library/broll/Dark Luxury (N).mp4`, picked by N. Audio: `library/audio/<name>.mp3`. Build with `mix_montage.py`.
+- YouTube B-roll scraping is retired. `broll_*`, `build_motivation_job.py --broll-query` are legacy (still imported by weekly/direct montage). Speech download (`speech_*`) stays.
+- `caption-clean/finished/` and `old videos/` are empty; old clips are in `library/_retired/`.
 - Pause all production: `npm run pause-production`.

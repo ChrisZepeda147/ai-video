@@ -2,6 +2,16 @@
 scripts/.env
 scripts/.tiktok_tokens.json
 downloads/
+# Local repair workspace (catalog, frames, videos, models). Not source.
+caption-clean/
+# Media library: Dark Luxury B-roll, LUTs, stripped audio, retired B-roll.
+library/
+data/mix_used.json
+data/mix_duration_cache.json
+upscale/
+# Local map. Stays on disk when the sync stashes other untracked files.
+/FOLDER-MAP.md
+data/source_browser_profile/
 assets/generated/
 data/discovery/*
 data/motivation_jobs/
@@ -18,6 +28,4 @@ __pycache__/
 .venv/
 venv/
 
-# Kinocut is cloned locally from github.com/KyaniteLabs/kinocut (see README)
-tools/kinocut/
 content/used.json
