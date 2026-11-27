@@ -4,7 +4,7 @@ Add AI story narration, voiceover, and burned captions to downloaded part clips.
 
 Reads a manifest.json from the YouTube downloader (or a folder of *_partNN.mp4 files),
 generates a multi-part story sized to each clip, synthesizes speech with edge-tts,
-then runs Kinocut to replace gameplay audio and burn subtitles.
+then runs ffmpeg to replace gameplay audio and burn subtitles.
 
 Examples:
   python scripts/story_voiceover_pipeline.py downloads/youtube/manifest.json
@@ -57,10 +57,6 @@ class StoryPart:
 
 def _project_root() -> Path:
     return Path(__file__).resolve().parent.parent
-
-
-def _kino_exe() -> Path:
-    return _project_root() / "tools" / "kinocut" / ".venv" / "Scripts" / "kino.exe"
 
 
 def _load_env() -> None:
@@ -482,20 +478,12 @@ def synthesize_narration(
     )
 
 
-def kinocut_replace_audio(video: Path, audio: Path, output: Path) -> None:
-    kino = _kino_exe()
-    if not kino.is_file():
-        raise FileNotFoundError(f"Kinocut CLI not found: {kino}")
+def ffmpeg_replace_audio(video: Path, audio: Path, output: Path) -> None:
     _run(
         [
-            str(kino),
-            "--format",
-            "json",
-            "add-audio",
-            str(video),
-            str(audio),
-            "-o",
-            str(output),
+            "ffmpeg", "-y", "-i", str(video), "-i", str(audio),
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "copy", "-c:a", "aac", "-shortest", str(output),
         ],
         quiet=True,
     )
@@ -579,30 +567,26 @@ def caption_style_for_landscape() -> str:
     )
 
 
-def kinocut_burn_captions(video: Path, srt: Path, output: Path) -> None:
-    kino = _kino_exe()
+def _filter_path(path: Path) -> str:
+    text = path.resolve().as_posix().replace(":", "\\:")
+    return text.replace("'", "\\'")
+
+
+def ffmpeg_burn_captions(video: Path, srt: Path, output: Path) -> None:
     width, height = probe_video_size(video)
 
     if height > width:
         ass_path = srt.with_suffix(".center.ass")
         build_centered_ass(srt, width=width, height=height, ass_path=ass_path)
-        subtitle_file = ass_path
-        extra: list[str] = []
+        vf = f"subtitles='{_filter_path(ass_path)}'"
     else:
-        subtitle_file = srt
-        extra = ["--style", caption_style_for_landscape()]
+        style = caption_style_for_landscape()
+        vf = f"subtitles='{_filter_path(srt)}':force_style='{style}'"
 
     _run(
         [
-            str(kino),
-            "--format",
-            "json",
-            "subtitles",
-            str(video),
-            str(subtitle_file),
-            *extra,
-            "-o",
-            str(output),
+            "ffmpeg", "-y", "-i", str(video), "-vf", vf,
+            "-c:v", "libx264", "-crf", "18", "-c:a", "copy", str(output),
         ],
         quiet=True,
     )
@@ -654,11 +638,11 @@ def process_parts(
         print("  Synthesizing voice...")
         synthesize_narration(narration, voice=voice, audio_path=audio_path, srt_path=srt_path)
 
-        print("  Kinocut: replace gameplay audio...")
-        kinocut_replace_audio(clip.file_path, audio_path, voiced_path)
+        print("  ffmpeg: replace gameplay audio...")
+        ffmpeg_replace_audio(clip.file_path, audio_path, voiced_path)
 
-        print("  Kinocut: burn captions...")
-        kinocut_burn_captions(voiced_path, srt_path, final_path)
+        print("  ffmpeg: burn captions...")
+        ffmpeg_burn_captions(voiced_path, srt_path, final_path)
 
         record["status"] = "ok"
         record["audio_path"] = str(audio_path)
