@@ -34,7 +34,7 @@ Short-form video factory. Python pipelines find reference videos, build motivati
 | `prompts/` | Dark-luxury still prompts + references |
 | `data/` | Runtime: discovery DB, command/generation jobs, logs, publishing tokens |
 | `downloads/`, `shared_library/` | Media output, shared packages (`<owner>/<slug>/`) |
-| `caption-clean/`, `upscale/` | Gitignored caption inpaint + FlashVSR upscale (see `FOLDER-MAP.md`) |
+| `caption-clean/` | Gitignored caption catalog + inpaint cleaner; `finished/` holds clean clips (see `FOLDER-MAP.md`) |
 | `.cursor/rules`, `.cursor/skills` | Cursor agent rules/skills used by command jobs |
 
 ## 3. Core components
