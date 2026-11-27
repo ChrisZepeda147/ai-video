@@ -1,0 +1,108 @@
+# PROJECT_MAP
+
+AI table of contents. Read first, trust it, open only what it points to. Folder-by-folder media layout lives in `FOLDER-MAP.md`.
+
+## 1. What it is
+
+Short-form video factory. Python pipelines find reference videos, build motivation montages (speech + B-roll), iMessage stories, stills and text clips, then register finished videos and publish them to YouTube / TikTok / Instagram / Facebook. A FastAPI backend wraps the Python `discovery` package over one SQLite DB. A Next.js dashboard in `web/` drives it. Plain-English commands from the site run through Cursor Agent CLI. Stephen and Chris share code and finished packages through two GitHub remotes.
+
+- Run all: `npm run dev` (→ `scripts/start-dev.ps1`: API on :8000 + dashboard on :3000).
+- API only: `python -m uvicorn api.main:app --reload --port 8000` from repo root.
+- Dashboard only: `npm run dev:web` (or `cd web; npm run dev`).
+- Tests: `python -m unittest discover -s scripts/discovery/tests`, `python -m unittest discover -s scripts/tests`, `python -m unittest api.tests.test_api` (unittest, run from repo root / `scripts/`).
+- Python env: `scripts/.venv`, deps in `requirements-api.txt` + `scripts/requirements-*.txt`.
+
+## 2. Layout
+
+| Path | Role |
+| --- | --- |
+| `api/main.py` | FastAPI app, ~140 routes under `/api/*`, `/media` static mount of repo root |
+| `api/schemas.py`, `api/converters.py` | Pydantic models, row → item converters |
+| `api/deps.py` | Puts `scripts/` on `sys.path`, `load_env()`, `get_store()` |
+| `web/app/<page>/page.tsx` | Dashboard pages (command, library, weekly, create, discover, review, workbench, combinations, analytics, accounts, pilot, videos, settings) |
+| `web/components/<area>/*-workspace.tsx` | One client workspace per page |
+| `web/lib/api.ts` | All fetches to the API (`DEFAULT_API_URL` :8000, 5s timeout) |
+| `web/lib/types.ts`, `web/lib/nav.ts` | Shared TS types, sidebar items |
+| `scripts/discovery/` | Core Python package: store, catalog, jobs, weekly, publishing, analytics |
+| `scripts/*.py` (top level) | Pipeline programs (`broll_*`, `montage_*`, `motivation_*`, `speech_*`, `imessage_*`, `build_*`) |
+| `scripts/source_inbox/` | URL-list downloader into `downloads/inbox/` |
+| `scripts/*.ps1` | Start/stop dev, weekly scheduled task, brother sync, pause production |
+| `discovery/schema.sql` | SQLite schema (source of truth) |
+| `config/niches.json` | Niche list for discovery |
+| `content/` | `driven-visuals-defaults.json`, `used.json` (reuse catalog) |
+| `prompts/` | Dark-luxury still prompts + references |
+| `data/` | Runtime: discovery DB, command/generation jobs, logs, publishing tokens |
+| `downloads/`, `shared_library/` | Media output, shared packages (`<owner>/<slug>/`) |
+| `caption-clean/`, `upscale/` | Gitignored caption inpaint + FlashVSR upscale (see `FOLDER-MAP.md`) |
+| `.cursor/rules`, `.cursor/skills` | Cursor agent rules/skills used by command jobs |
+
+## 3. Core components
+
+| Component | File:Symbol | What it does | Talks to |
+| --- | --- | --- | --- |
+| API app | `api/main.py:app` | HTTP layer, thin wrappers over `discovery.*` | `DiscoveryStore`, all modules below |
+| Internal auth | `api/internal_auth.py:require_internal_key` | Checks `X-Internal-Key` if `AI_VIDEO_INTERNAL_KEY` set | config |
+| Store | `scripts/discovery/store.py:DiscoveryStore` | SQLite access + migrations | `schema.sql`, `data/discovery/` |
+| Config | `scripts/discovery/config.py` | Paths, env, `resolve_worker_python`, `default_db_path` | `scripts/.env` |
+| Discovery engine | `scripts/discovery/engine.py:run_multi_niche_discovery`, `ingest_youtube_search` | YouTube search → reference videos | `sources/youtube.py`, store |
+| Analysis / concepts | `discovery/analyze.py:analyze_reference`, `concepts.py:generate_concepts_for_reference` | LLM analysis of references | `providers/openai_provider.py` |
+| Command jobs | `scripts/discovery/command_jobs.py:submit_command`, `build_agent_prompt` | Site text → Cursor Agent job in background thread | `cursor_bridge.py:run_agent`, `data/cursor_command_jobs/` |
+| Cursor bridge | `scripts/discovery/cursor_bridge.py:run_agent`, `agent_available` | Runs `agent -p` in repo | Cursor CLI |
+| Motivation build | `scripts/discovery/motivation_build.py:start_motivation_build` | Subprocess runs `build_motivation_job.py` | `scripts/build_motivation_job.py` |
+| Montage pipeline | `scripts/build_motivation_job.py`, `motivation_montage.py:run_motivation_job` | Speech + B-roll + render + cleanup | `speech_*`, `broll_*`, `montage_*`, ffmpeg |
+| Weekly automation | `scripts/discovery/weekly.py` (`due_slots`, `build_slot_brief`, `run_weekly_fill_day`, `maybe_run_daily_fill`) | Weekly plan → daily 3-video runs per owner | command jobs, `run_weekly_due.py` |
+| Production library | `scripts/discovery/production_library.py` | Finished videos, components, reuse check, posting status | store, `downloads/production_library/` |
+| Combinations | `discovery/combinations.py`, `combination_render.py` | Visual pack catalog + render | production library |
+| Shared library | `scripts/discovery/shared_library.py`, `shared_library_git.py` | Export/import packages via git | `shared_library/`, GitHub |
+| Brother sync | `scripts/discovery/brother_code_sync.py:run_brother_sync_tick` | Periodic code pull + library import | started by `api/main.py:_start_brother_auto_sync` |
+| Publishing | `scripts/discovery/publishing/` (`jobs.py`, `accounts.py`, per-platform files) | OAuth connect + upload jobs | platform APIs, `data/publishing/` |
+| Analytics | `scripts/discovery/analytics/` (`refresh.py`, `patterns.py`, `profiles.py`) | Post metrics, patterns, performance profile | publishing jobs, store |
+| Pilot | `scripts/discovery/pilot/` | Batch test runs + preflight | weekly, command jobs |
+| Source inbox | `scripts/source_inbox_download.py`, `scripts/source_inbox/` | Playwright download of `config/source_urls.txt` | `downloads/inbox/` |
+
+## 4. Data flow
+
+Command from site (main path):
+1. `/command` page → `web/lib/api.ts` → `POST /api/commands`.
+2. `command_jobs.submit_command` writes `cursor_command_jobs` row + `data/cursor_command_jobs/cmd_N/CURSOR_COMMAND_PROMPT.md`.
+3. Background thread calls `cursor_bridge.run_agent`; Cursor runs repo scripts (e.g. `build_motivation_job.py`).
+4. Finished video registered via `scripts/register_production_video.py` → `production_library_videos`.
+5. `/library` reads `GET /api/library/videos`; publish via `/api/publishing/jobs` → `publishing/<platform>.py`.
+
+Weekly: `/weekly` saves `weekly_slots` → Windows task `weekly_7am.ps1` → `run_weekly_due.py` → due slots become command jobs (`WEEKLY_MONTAGE_INLINE=1`) → same steps 3–5.
+
+Discovery: `/discover` → `POST /api/discovery/discover` → `engine.run_multi_niche_discovery` → `reference_videos` → analyze → concepts → workbench → generation/production projects.
+
+## 5. Key functions
+
+| Function | File | Purpose | Gotchas |
+| --- | --- | --- | --- |
+| `get_store` | `api/deps.py` | Per-request store | Import side effect: adds `scripts/` to path, loads env |
+| `default_db_path` | `scripts/discovery/config.py` | DB location | `DISCOVERY_DB_PATH` overrides |
+| `resolve_worker_python` | `scripts/discovery/config.py` | Picks Python for subprocesses | Rejects Windows Store alias; set `AI_VIDEO_PYTHON` |
+| `reconcile_stale_command_jobs` | `scripts/discovery/command_jobs.py` | Marks dead jobs failed | Runs on status reads |
+| `resume_weekly_queued_jobs` | `scripts/discovery/command_jobs.py` | Restarts queued weekly jobs | Respects running-job limits in `weekly.py` |
+| `start_motivation_build` | `scripts/discovery/motivation_build.py` | Site short builder | Shells out to 4.5k-line `build_motivation_job.py` |
+| `check_reuse` | `scripts/discovery/production_library.py` | Blocks reused speech/B-roll | Also `content_reuse.py`, `content/used.json` |
+| `pull_and_import` | `scripts/discovery/shared_library.py` | Import brother packages | Owner from `SHARED_LIBRARY_EXPORT_OWNER` |
+| `run_brother_sync_tick` | `scripts/discovery/brother_code_sync.py` | Auto pull code | Only if `BROTHER_AUTO_PULL` / auto sync on |
+| `publish_job` | `scripts/discovery/publishing/jobs.py` | Upload one job | `DISCOVERY_PUBLISH_DRY_RUN` |
+
+## 6. Config / state / storage
+
+- Env: `scripts/.env` (template `scripts/.env.example`), read by `discovery.config.load_env`. Keys: `YOUTUBE_API_KEY`, `OPENAI_API_KEY`, `AI_VIDEO_PYTHON`, `FFMPEG_DIR`, `AI_VIDEO_INTERNAL_KEY`, `CURSOR_API_KEY`, `PUBLISHING_OWNER`, `PUBLISHING_OAUTH_REDIRECT_BASE`, `DISCOVERY_PUBLISH_PROVIDER`, `DISCOVERY_PUBLISH_DRY_RUN`, YouTube/TikTok/Meta client ids+secrets, `ANALYTICS_AUTO_REFRESH*`, `SHARED_LIBRARY_*`, `BROTHER_AUTO_PULL`, `BROTHER_SYNC_MINUTES`, `Source_URL`.
+- API env: `DISCOVERY_API_CORS_ORIGINS` (default localhost:3000). Web env: `web/.env.local` (copy of `web/.env.example`).
+- DB: SQLite `data/discovery/catalog.sqlite`, schema `discovery/schema.sql`. Main tables: `reference_videos`, `reference_analyses`, `concepts`, `source_media`, `generation_jobs`, `production_projects`, `visual_assets`, `production_library_videos`, `production_video_components`, `production_visual_packs`, `cursor_command_jobs`, `weekly_plans`, `weekly_slots`, `publishing_accounts`, `publishing_jobs`, `analytics_post_*`, `pilot_batches`.
+- Files: `data/cursor_command_jobs/cmd_N/`, `data/generation_jobs/job_N/`, `data/logs/` (`weekly-7am.log`, `weekly-fill.log`, `api-dev.log`), `data/publishing/` (tokens), `data/source_browser_profile/`.
+- Media: `downloads/motivational/<date>/<job>/` (job), `downloads/production_library/`, `downloads/inbox/`.
+
+## 7. Conventions & gotchas
+
+- Run Python from repo root; `scripts/` is the import root (`python -m discovery ...` from `scripts/`).
+- Names in `downloads/motivational/` reserved, not jobs: `broll-pool`, `speech-pool`, `_speech-source`.
+- Never move `caption-clean/` files while cleaner runs; paths are hardcoded (see `FOLDER-MAP.md`).
+- Two remotes for one repo (`origin`/`stephen` = StephenZepeda, `chris` = ChrisZepeda147). `scripts/push_both_remotes.ps1`, `github_brother_sync.ps1` sync `scripts/ web/ api/ .cursor/`.
+- No content reuse: check `content_reuse.py list` / `check_reuse` before new stories or B-roll.
+- New identifiers use `Subject_Action` naming (`.cursor/rules/subject-action-naming.mdc`); older code is snake_case.
+- `web/AGENTS.md`: Next.js version has breaking changes; read its docs before editing web code.
+- Pause all production: `npm run pause-production`.
