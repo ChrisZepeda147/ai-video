@@ -55,7 +55,9 @@ function internalHeaders(): Record<string, string> {
 type QueryValue = string | number | boolean | undefined | null;
 
 function buildUrl(path: string, params?: Record<string, QueryValue>): string {
-  const url = new URL(path, getApiBaseUrl());
+  // Concatenate: new URL("/x", base) would drop base's path (e.g. /discovery-api).
+  const Path_Part = path.startsWith("/") ? path : `/${path}`;
+  const url = new URL(`${getApiBaseUrl()}${Path_Part}`);
   if (params) {
     for (const [key, value] of Object.entries(params)) {
       if (value === undefined || value === null || value === "") continue;
