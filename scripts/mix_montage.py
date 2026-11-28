@@ -43,6 +43,11 @@ Frame_Height = 1920
 Frame_Rate = 30
 Audio_Exts = {".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg"}
 Clip_Number_Re = re.compile(r"\((\d+)\)")
+# House look: darker tone with a slight purple tint. On by default; --no-grade turns it off.
+Grade_Filter = (
+    "eq=brightness=-0.04:contrast=1.06:saturation=0.9:gamma=0.92,"
+    "colorbalance=rs=0.07:gs=-0.04:bs=0.07:rm=0.05:gm=-0.04:bm=0.05:rh=0.02:gh=-0.01:bh=0.02"
+)
 
 
 @dataclass
@@ -58,6 +63,7 @@ class Mix_Plan:
     Audio_Sec: float
     Lut_Name: str | None
     Segments: list[Segment_Plan]
+    Grade_On: bool = True
 
 
 # ---------- tools ----------
@@ -245,7 +251,7 @@ def Segment_Build(
     return Segment_List
 
 
-def Video_Filter(Lut_Path: Path | None) -> str:
+def Video_Filter(Lut_Path: Path | None, Grade_On: bool) -> str:
     Filter_Text = (
         f"scale={Frame_Width}:{Frame_Height}:force_original_aspect_ratio=increase,"
         f"crop={Frame_Width}:{Frame_Height},setsar=1,fps={Frame_Rate}"
@@ -253,6 +259,8 @@ def Video_Filter(Lut_Path: Path | None) -> str:
     if Lut_Path:
         Lut_Escaped = Lut_Path.as_posix().replace(":", r"\:").replace("'", r"\'")
         Filter_Text += f",lut3d='{Lut_Escaped}'"
+    if Grade_On:
+        Filter_Text += "," + Grade_Filter
     return Filter_Text + ",format=yuv420p"
 
 
@@ -260,7 +268,7 @@ def Video_Render(Plan_Value: Mix_Plan, Output_Path: Path) -> None:
     """Encode each cut to a small 1080x1920 part, then concat + add audio (keeps RAM low on 4K sources)."""
     Clip_Lookup = {c.name: c for c in Clip_All()}
     Lut_Path = Lut_Find(Plan_Value.Lut_Name)
-    Filter_Text = Video_Filter(Lut_Path)
+    Filter_Text = Video_Filter(Lut_Path, Plan_Value.Grade_On)
     Work_Dir = Path(tempfile.mkdtemp(prefix="mix_"))
     try:
         Part_Lines = []
@@ -306,6 +314,7 @@ def Plan_Load(Plan_Path: Path) -> Mix_Plan:
         Audio_Path=Plan_Data["Audio_Path"],
         Audio_Sec=Plan_Data["Audio_Sec"],
         Lut_Name=Plan_Data.get("Lut_Name"),
+        Grade_On=Plan_Data.get("Grade_On", True),
         Segments=[Segment_Plan(**s) for s in Plan_Data["Segments"]],
     )
 
@@ -328,7 +337,7 @@ def Output_Path_Pick(Args_Value: argparse.Namespace, Audio_Path: Path, Mix_Index
 
 def Plan_Print(Plan_Value: Mix_Plan) -> None:
     Clip_Set = {s.Clip_Name for s in Plan_Value.Segments}
-    print(f"Audio: {Path(Plan_Value.Audio_Path).name} ({Plan_Value.Audio_Sec:.1f}s)  LUT: {Plan_Value.Lut_Name or 'none'}")
+    print(f"Audio: {Path(Plan_Value.Audio_Path).name} ({Plan_Value.Audio_Sec:.1f}s)  LUT: {Plan_Value.Lut_Name or 'none'}  Grade: {'dark purple' if Plan_Value.Grade_On else 'off'}")
     print(f"Segments: {len(Plan_Value.Segments)} from {len(Clip_Set)} clips")
     for Segment_Item in Plan_Value.Segments:
         print(f"  {Segment_Item.Start_Sec:7.2f} +{Segment_Item.Length_Sec:4.2f}s  {Segment_Item.Clip_Name}")
@@ -385,6 +394,8 @@ def Command_Make(Args_Value: argparse.Namespace) -> int:
         Plan_Value = Plan_Load(Path(Args_Value.plan))
         if Args_Value.lut:
             Plan_Value.Lut_Name = None if Args_Value.lut.lower() == "none" else Args_Value.lut
+        if Args_Value.no_grade:
+            Plan_Value.Grade_On = False
         Plan_Print(Plan_Value)
         if not Args_Value.dry_run:
             Out_Path = Path(Args_Value.out) if Args_Value.out else Path(Args_Value.plan).with_name(Path(Args_Value.plan).name.replace(".plan.json", "-v2.mp4"))
@@ -403,7 +414,7 @@ def Command_Make(Args_Value: argparse.Namespace) -> int:
         for Mix_Index, Audio_Path in enumerate(Audio_List):
             Audio_Sec = Durations.Duration_Get(Audio_Path)
             Segment_List = Segment_Build(Clip_Pool, Audio_Sec, Args_Value, Used_Data, Durations, Rng)
-            Plan_Value = Mix_Plan(str(Audio_Path.resolve()), round(Audio_Sec, 3), Args_Value.lut, Segment_List)
+            Plan_Value = Mix_Plan(str(Audio_Path.resolve()), round(Audio_Sec, 3), Args_Value.lut, Segment_List, not Args_Value.no_grade)
             print(f"\n=== Mix {Mix_Index + 1}/{len(Audio_List)}")
             Plan_Print(Plan_Value)
             if Args_Value.dry_run:
@@ -434,6 +445,7 @@ def Args_Parse(Argv: list[str] | None) -> argparse.Namespace:
     Make_Parser.add_argument("--clips", help="Clip numbers/ranges/names, e.g. 12,45,100-120 (default all)")
     Make_Parser.add_argument("--clip-count", type=int, help="Use only N clips from the selection")
     Make_Parser.add_argument("--order", choices=["random", "given"], default="random", help="given = use clips in --clips order")
+    Make_Parser.add_argument("--no-grade", action="store_true", help="Skip the default dark purple grade")
     Make_Parser.add_argument("--full-clips", action="store_true", help="Play each clip whole from its start; only the last clip is trimmed to end with the audio")
     Make_Parser.add_argument("--cut-min", type=float, default=2.0)
     Make_Parser.add_argument("--cut-max", type=float, default=3.0)
