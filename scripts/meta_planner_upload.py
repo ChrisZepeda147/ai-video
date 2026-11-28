@@ -157,9 +157,15 @@ def Date_Set(Browser_Page, Index: int, When_Value: dt.datetime) -> None:
     Date_Text = When_Value.strftime("%b %d, %Y").replace(" 0", " ")
     Date_Loc = Browser_Page.locator('input[placeholder="mm/dd/yyyy"]').nth(Index)
     Date_Loc.click()
-    Browser_Page.keyboard.press("Control+A")
-    Browser_Page.keyboard.type(Date_Text, delay=30)
-    Browser_Page.keyboard.press("Tab")
+    Browser_Page.wait_for_timeout(500)
+    Grid_Loc = Browser_Page.locator('[role="grid"]')
+    if Grid_Loc.count():
+        Grid_Loc.last.get_by_text(str(When_Value.day), exact=True).click()
+    else:
+        Browser_Page.keyboard.press("Control+A")
+        Browser_Page.keyboard.type(Date_Text, delay=30)
+        Browser_Page.keyboard.press("Enter")
+    Browser_Page.keyboard.press("Escape")
     Browser_Page.wait_for_timeout(400)
     Shown_Date = Date_Loc.input_value()
     Day_Hit = re.search(rf"\b{When_Value.day}\b", Shown_Date) is not None
@@ -186,12 +192,12 @@ def Clock_Fill(Browser_Page, Index: int, When_Value: dt.datetime) -> None:
 
 def Schedule_Fill(Browser_Page, When_Value: dt.datetime, Want_Facebook: bool, Want_Instagram: bool) -> None:
     Schedule_Switch(Browser_Page)
-    if Want_Facebook:
-        Clock_Fill(Browser_Page, 0, When_Value)
-        Log_Print(f"Facebook scheduled for {When_Value.strftime('%Y-%m-%d %H:%M')}")
     if Want_Instagram:
         Clock_Fill(Browser_Page, 1 if Want_Facebook else 0, When_Value)
         Log_Print(f"Instagram scheduled for {When_Value.strftime('%Y-%m-%d %H:%M')}")
+    if Want_Facebook:
+        Clock_Fill(Browser_Page, 0, When_Value)
+        Log_Print(f"Facebook scheduled for {When_Value.strftime('%Y-%m-%d %H:%M')}")
     Want_Text = When_Value.strftime("%b %d, %Y").replace(" 0", " ")
     Date_Values = Browser_Page.locator('input[placeholder="mm/dd/yyyy"]')
     for Index in range(int(Want_Facebook) + int(Want_Instagram)):

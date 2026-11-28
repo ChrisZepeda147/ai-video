@@ -61,14 +61,18 @@ def File_Set(Browser_Page, Video_Path: Path) -> None:
 
 
 def Details_Fill(Browser_Page, Title_Text: str, Caption_Text: str) -> None:
-    Box_Replace(Browser_Page, Browser_Page.locator("#title-textarea #textbox").first, Title_Text)
+    Title_Loc = Browser_Page.locator("#title-textarea #textbox").first
+    Box_Replace(Browser_Page, Title_Loc, Title_Text[:100])
     Description_Loc = Browser_Page.locator("#description-textarea #textbox")
     if Description_Loc.count() and Caption_Text:
         Box_Replace(Browser_Page, Description_Loc.first, Caption_Text)
+    Title_Now = Title_Loc.inner_text(timeout=5_000)
+    if len(Title_Now) > 100:
+        Box_Replace(Browser_Page, Title_Loc, Title_Text[:100])
     Kids_Loc = Browser_Page.locator('tp-yt-paper-radio-button[name="VIDEO_MADE_FOR_KIDS_NOT_MFK"]')
     if Kids_Loc.count():
         Kids_Loc.first.click()
-    Log_Print(f"Title set: {Title_Text}")
+    Log_Print(f"Title set: {Title_Text[:100]}")
 
 
 def Next_Until_Visibility(Browser_Page) -> None:
