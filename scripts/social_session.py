@@ -371,6 +371,55 @@ def Block_Clear(Platform_Name: str) -> None:
     Block_Path.write_text(json.dumps(Payload, indent=2), encoding="utf-8")
 
 
+Facebook_Profile_Name = "No Unused Time"
+
+
+def Popup_Dismiss(Browser_Page) -> None:
+    Button_Loc = Browser_Page.get_by_role("button", name=re.compile(r"^Not Now$", re.I))
+    if not Button_Loc.count():
+        return
+    try:
+        Button_Loc.first.click(timeout=3000)
+        Browser_Page.wait_for_timeout(400)
+    except Exception:
+        return
+
+
+def Facebook_Profile_On(Browser_Page) -> bool:
+    try:
+        Body_Text = Browser_Page.locator("body").inner_text(timeout=8_000)
+    except Exception:
+        return False
+    return f"what's on your mind, {Facebook_Profile_Name.lower()}" in Body_Text.lower()
+
+
+def Facebook_Profile_Switch(Browser_Page) -> None:
+    Popup_Dismiss(Browser_Page)
+    if Facebook_Profile_On(Browser_Page):
+        Log_Print("facebook", f"profile is {Facebook_Profile_Name}")
+        return
+    Browser_Page.locator('[aria-label="Your profile"]').first.click(timeout=8_000)
+    Browser_Page.wait_for_timeout(800)
+    Dialog_Loc = Browser_Page.get_by_role("dialog", name="Your profile")
+    Choice_Loc = Dialog_Loc.get_by_text(Facebook_Profile_Name, exact=False)
+    if not Choice_Loc.count():
+        Log_Print("facebook", f"{Facebook_Profile_Name} was not in the profile menu")
+        return
+    Choice_Loc.first.click()
+    Browser_Page.wait_for_timeout(2500)
+    Popup_Dismiss(Browser_Page)
+    if Facebook_Profile_On(Browser_Page):
+        Log_Print("facebook", f"switched to {Facebook_Profile_Name}")
+        return
+    Log_Print("facebook", "profile switch did not stick")
+
+
+def Facebook_Profile_Apply(Browser_Page, Platform_Name: str) -> None:
+    if Platform_Name != "facebook":
+        return
+    Facebook_Profile_Switch(Browser_Page)
+
+
 def Password_Rejected(Browser_Page) -> bool:
     try:
         Body_Text = Browser_Page.locator("body").inner_text(timeout=5_000)
@@ -380,9 +429,6 @@ def Password_Rejected(Browser_Page) -> bool:
 
 
 def Login_One(Platform_Name: str, Profile_Name: str, Force_Login: bool = False) -> str:
-    if Block_Has(Platform_Name) and not Force_Login:
-        Log_Print(Platform_Name, "saved password was rejected. Not trying again.")
-        return "failed"
     if Force_Login:
         Block_Clear(Platform_Name)
     Account_Row = Accounts.Account_For_Profile(Profile_Name)
@@ -391,11 +437,16 @@ def Login_One(Platform_Name: str, Profile_Name: str, Force_Login: bool = False) 
     try:
         Page_Open(Browser_Page, Platform_Name)
         if Signed_In(Platform_Name, Browser_Page, Browser_Context):
+            Facebook_Profile_Apply(Browser_Page, Platform_Name)
             Log_Print(Platform_Name, "signed in")
             return "in"
+        if Block_Has(Platform_Name) and not Force_Login:
+            Log_Print(Platform_Name, "saved password was rejected. Not trying again.")
+            return "failed"
         Result_Text = Login_Fill(Browser_Page, Browser_Context, Platform_Name, Email_Text, Password_Text)
         if Result_Text == "in":
             Block_Clear(Platform_Name)
+            Facebook_Profile_Apply(Browser_Page, Platform_Name)
             Log_Print(Platform_Name, "signed in")
             return "in"
         if Password_Rejected(Browser_Page):
@@ -411,6 +462,7 @@ def Login_One(Platform_Name: str, Profile_Name: str, Force_Login: bool = False) 
 def Ensure_On_Page(Browser_Page, Browser_Context, Platform_Name: str, Profile_Name: str) -> str:
     Page_Open(Browser_Page, Platform_Name)
     if Signed_In(Platform_Name, Browser_Page, Browser_Context):
+        Facebook_Profile_Apply(Browser_Page, Platform_Name)
         Log_Print(Platform_Name, "signed in")
         return "in"
     if Block_Has(Platform_Name):
@@ -418,4 +470,7 @@ def Ensure_On_Page(Browser_Page, Browser_Context, Platform_Name: str, Profile_Na
         return "failed"
     Account_Row = Accounts.Account_For_Profile(Profile_Name)
     Email_Text, Password_Text = Accounts.Login_Pair_Get(Account_Row, Platform_Name)
-    return Login_Fill(Browser_Page, Browser_Context, Platform_Name, Email_Text, Password_Text)
+    Result_Text = Login_Fill(Browser_Page, Browser_Context, Platform_Name, Email_Text, Password_Text)
+    if Result_Text == "in":
+        Facebook_Profile_Apply(Browser_Page, Platform_Name)
+    return Result_Text
