@@ -291,8 +291,8 @@ def Captions_Ass_Write(Audio_Path: Path, Audio_Sec: float, Ass_Path: Path) -> in
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
         "MarginR, MarginV, Encoding\n"
-        f"Style: Caption,Arial Black,{Caption_Font_Size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
-        "1,0,0,0,100,100,0,0,1,4,2,5,90,90,0,1\n\n"
+        f"Style: Caption,Arial,{Caption_Font_Size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
+        "0,0,0,0,100,100,0,0,1,3,1,5,90,90,0,1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     Event_Lines = []
