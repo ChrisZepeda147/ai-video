@@ -153,19 +153,24 @@ def Box_Type(Browser_Page, Locator_Obj, Text_Value: str) -> None:
     Browser_Page.wait_for_timeout(400)
 
 
-def Clock_Fill(Browser_Page, Index: int, When_Value: dt.datetime) -> None:
+def Date_Set(Browser_Page, Index: int, When_Value: dt.datetime) -> None:
     Date_Text = When_Value.strftime("%b %d, %Y").replace(" 0", " ")
+    Date_Loc = Browser_Page.locator('input[placeholder="mm/dd/yyyy"]').nth(Index)
+    Date_Loc.click()
+    Browser_Page.keyboard.press("Control+A")
+    Browser_Page.keyboard.type(Date_Text, delay=30)
+    Browser_Page.keyboard.press("Tab")
+    Browser_Page.wait_for_timeout(400)
+    Shown_Date = Date_Loc.input_value()
+    Day_Hit = re.search(rf"\b{When_Value.day}\b", Shown_Date) is not None
+    if When_Value.strftime("%b") not in Shown_Date or not Day_Hit:
+        raise Upload_Failed(f"Planner date shows {Shown_Date}, wanted {Date_Text}")
+
+
+def Clock_Fill(Browser_Page, Index: int, When_Value: dt.datetime) -> None:
     Hour_Text = When_Value.strftime("%I").lstrip("0")
     Minute_Text = f"{When_Value.minute:02d}"
     Meridiem_Text = When_Value.strftime("%p")
-    Date_Loc = Field_At(Browser_Page, "mm/dd/yyyy", Index)
-    Box_Type(Browser_Page, Date_Loc, Date_Text)
-    Shown_Date = Date_Loc.input_value()
-    Month_Text = When_Value.strftime("%b")
-    Numeric_Date = When_Value.strftime("%m/%d/%Y")
-    Day_Hit = re.search(rf"\b{When_Value.day}\b", Shown_Date) is not None
-    if Numeric_Date not in Shown_Date and not (Month_Text in Shown_Date and Day_Hit):
-        raise Upload_Failed(f"Planner date shows {Shown_Date}, wanted {Date_Text}")
     Hour_Loc = Field_At(Browser_Page, "hours", Index)
     Hour_Loc.click()
     Browser_Page.keyboard.press("Control+A")
@@ -175,7 +180,8 @@ def Clock_Fill(Browser_Page, Index: int, When_Value: dt.datetime) -> None:
     Browser_Page.keyboard.press("Tab")
     Browser_Page.keyboard.type(Meridiem_Text, delay=25)
     Browser_Page.keyboard.press("Enter")
-    Browser_Page.wait_for_timeout(400)
+    Browser_Page.wait_for_timeout(300)
+    Date_Set(Browser_Page, Index, When_Value)
 
 
 def Schedule_Fill(Browser_Page, When_Value: dt.datetime, Want_Facebook: bool, Want_Instagram: bool) -> None:
@@ -186,15 +192,25 @@ def Schedule_Fill(Browser_Page, When_Value: dt.datetime, Want_Facebook: bool, Wa
     if Want_Instagram:
         Clock_Fill(Browser_Page, 1 if Want_Facebook else 0, When_Value)
         Log_Print(f"Instagram scheduled for {When_Value.strftime('%Y-%m-%d %H:%M')}")
+    Want_Text = When_Value.strftime("%b %d, %Y").replace(" 0", " ")
+    Date_Values = Browser_Page.locator('input[placeholder="mm/dd/yyyy"]')
+    for Index in range(int(Want_Facebook) + int(Want_Instagram)):
+        Shown_Date = Date_Values.nth(Index).input_value()
+        if Want_Text.split(",")[0] not in Shown_Date:
+            raise Upload_Failed(f"Planner date did not stick. Shows {Shown_Date}, wanted {Want_Text}")
 
 
 def Schedule_Click(Browser_Page) -> None:
-    Button_Loc = Browser_Page.get_by_role("button", name=re.compile(r"^(Schedule|Share)$", re.I))
-    if not Button_Loc.count():
-        raise Upload_Failed("Planner Schedule button not found")
-    Button_Loc.last.click()
-    Browser_Page.wait_for_timeout(4000)
-    Log_Print("Planner accepted the schedule.")
+    Button_Loc = Browser_Page.get_by_role("button", name=re.compile(r"^Schedule$", re.I)).last
+    for _Wait in range(20):
+        Disabled_Text = (Button_Loc.get_attribute("aria-disabled") or "").lower()
+        if Disabled_Text != "true":
+            Button_Loc.click()
+            Browser_Page.wait_for_timeout(4000)
+            Log_Print("Planner accepted the schedule.")
+            return
+        Browser_Page.wait_for_timeout(500)
+    raise Upload_Failed("Planner Schedule button stayed disabled")
 
 
 def Schedule_Run(

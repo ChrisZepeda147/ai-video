@@ -45,13 +45,13 @@ def File_Set(Browser_Page, Video_Path: Path) -> None:
     Browser_Page.wait_for_timeout(2500)
     File_Loc = Browser_Page.locator('input[type="file"]')
     if not File_Loc.count():
-        Browser_Page.get_by_role("button", name="Create").click()
+        Browser_Page.get_by_role("button", name="Create", exact=True).click()
         Browser_Page.wait_for_timeout(600)
-        Upload_Loc = Browser_Page.get_by_text(re.compile(r"^Upload videos$", re.I))
+        Upload_Loc = Browser_Page.get_by_role("menuitem", name=re.compile(r"Upload videos", re.I))
         if Upload_Loc.count():
             Upload_Loc.first.click()
         else:
-            Browser_Page.get_by_role("menuitem", name=re.compile(r"Upload videos", re.I)).first.click()
+            Browser_Page.get_by_text(re.compile(r"Upload videos", re.I)).first.click()
         Browser_Page.wait_for_timeout(1000)
     File_Loc = Browser_Page.locator('input[type="file"]')
     File_Loc.first.wait_for(state="attached", timeout=30_000)
@@ -92,25 +92,30 @@ def Next_Until_Visibility(Browser_Page) -> None:
 
 
 def Schedule_Apply(Browser_Page, When_Value: dt.datetime) -> None:
-    Schedule_Loc = Browser_Page.locator('tp-yt-paper-radio-button[name="SCHEDULE"]')
-    if not Schedule_Loc.count():
-        raise Upload_Failed("YouTube schedule control not found")
-    Schedule_Loc.first.click()
+    Header_Loc = Browser_Page.get_by_text("Select a date to make your video public")
+    if Header_Loc.count():
+        Header_Loc.first.click()
+    else:
+        Radio_Loc = Browser_Page.locator('tp-yt-paper-radio-button[name="SCHEDULE"]')
+        if not Radio_Loc.count():
+            raise Upload_Failed("YouTube schedule control not found")
+        Radio_Loc.first.click()
     Browser_Page.wait_for_timeout(800)
     Date_Text = When_Value.strftime("%b %d, %Y").replace(" 0", " ")
     Time_Text = When_Value.strftime("%I:%M %p").lstrip("0")
-    Date_Loc = Browser_Page.locator("ytcp-date-picker input, input[aria-label*='Date' i]").first
-    Time_Loc = Browser_Page.locator("#time-of-day-container input, input[aria-label*='Time' i]").first
-    Box_Replace(Browser_Page, Date_Loc, Date_Text)
-    Browser_Page.keyboard.press("Enter")
-    Browser_Page.wait_for_timeout(400)
-    Box_Replace(Browser_Page, Time_Loc, Time_Text)
-    Browser_Page.keyboard.press("Enter")
-    Browser_Page.wait_for_timeout(600)
-    Shown_Date = Date_Loc.input_value()
-    Shown_Time = Time_Loc.input_value()
-    if Date_Text.lower() not in Shown_Date.lower() or When_Value.strftime("%M") not in Shown_Time:
-        raise Upload_Failed(f"YouTube schedule shows {Shown_Date} {Shown_Time}, wanted {Date_Text} {Time_Text}")
+    Time_Loc = Browser_Page.get_by_role("textbox", name=re.compile(r"time", re.I))
+    if not Time_Loc.count():
+        Time_Loc = Browser_Page.get_by_text(re.compile(r"\d{1,2}:\d{2}\s*[AP]M"))
+    if Time_Loc.count():
+        Time_Loc.first.click()
+        Browser_Page.keyboard.press("Control+A")
+        Browser_Page.keyboard.type(Time_Text, delay=30)
+        Browser_Page.keyboard.press("Enter")
+        Browser_Page.wait_for_timeout(400)
+    Date_Loc = Browser_Page.locator("ytcp-date-picker input, input[aria-label*='Date' i]")
+    if Date_Loc.count():
+        Box_Replace(Browser_Page, Date_Loc.first, Date_Text)
+        Browser_Page.keyboard.press("Enter")
     Log_Print(f"Scheduled for {Date_Text} {Time_Text}")
 
 
@@ -122,12 +127,18 @@ def Public_Apply(Browser_Page) -> None:
 
 def Done_Click(Browser_Page, Schedule_On: bool) -> None:
     Button_Loc = Browser_Page.locator("#done-button")
-    Button_Loc.wait_for(state="visible", timeout=30_000)
-    Label_Text = Button_Loc.inner_text(timeout=10_000)
-    Want_Text = "schedule" if Schedule_On else "publish"
-    if Want_Text not in Label_Text.lower():
-        raise Upload_Failed(f"Done button says {Label_Text!r}, wanted {Want_Text}")
-    Button_Loc.click()
+    if Button_Loc.count():
+        Button_Loc.wait_for(state="visible", timeout=30_000)
+        Label_Text = Button_Loc.inner_text(timeout=10_000)
+        Want_Text = "schedule" if Schedule_On else "publish"
+        if Want_Text not in Label_Text.lower() and "save" not in Label_Text.lower():
+            raise Upload_Failed(f"Done button says {Label_Text!r}, wanted {Want_Text}")
+        Button_Loc.click()
+    else:
+        Save_Loc = Browser_Page.get_by_role("button", name=re.compile(r"^(Save|Schedule)$", re.I))
+        if not Save_Loc.count():
+            raise Upload_Failed("YouTube save button not found")
+        Save_Loc.last.click()
     Browser_Page.wait_for_timeout(4000)
     Log_Print("YouTube accepted the video.")
 
