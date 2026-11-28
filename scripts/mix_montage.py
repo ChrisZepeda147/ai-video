@@ -432,7 +432,8 @@ def Slug_Make(Text_Value: str) -> str:
 
 
 def Output_Path_Pick(Args_Value: argparse.Namespace, Audio_Path: Path, Mix_Index: int, Mix_Total: int) -> Path:
-    if Args_Value.out and Mix_Total == 1:
+    Out_Is_File = bool(Args_Value.out) and Path(Args_Value.out).suffix.lower() == ".mp4"
+    if Out_Is_File and Mix_Total == 1:
         return Path(Args_Value.out)
     Out_Dir = Path(Args_Value.out) if Args_Value.out else Output_Root / date.today().isoformat()
     Base_Path = Out_Dir / f"{Slug_Make(Audio_Path.stem)}.mp4"
