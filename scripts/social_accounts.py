@@ -42,9 +42,14 @@ def Account_For_Profile(Profile_Name: str, Path_Value: Path | None = None) -> di
     raise SystemExit(f"No saved login for profile {Profile_Name}")
 
 
-def Login_Pair_Get(Account_Row: dict) -> tuple[str, str]:
+def Login_Pair_Get(Account_Row: dict, Platform_Name: str = "") -> tuple[str, str]:
     Email_Text = str(Account_Row.get("email") or "").strip()
-    Password_Text = str(Account_Row.get("password") or "")
+    Block = Account_Row.get(Platform_Name) if Platform_Name else None
+    Password_Text = ""
+    if isinstance(Block, dict):
+        Password_Text = str(Block.get("password") or "")
+    if not Password_Text:
+        Password_Text = str(Account_Row.get("password") or "")
     if not Email_Text or Email_Text == "REPLACE_ME" or not Password_Text:
         raise SystemExit("Saved login is missing an email or password")
     return Email_Text, Password_Text

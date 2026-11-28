@@ -177,7 +177,7 @@ def Status_Run(Args: argparse.Namespace) -> int:
 
 def Login_Run(Args: argparse.Namespace) -> int:
     Platforms = list(Args.platforms) or list(Accounts.Platform_List)
-    Missed = [Name for Name in Platforms if Session_Mod.Login_One(Name, Args.profile) != "in"]
+    Missed = [Name for Name in Platforms if Session_Mod.Login_One(Name, Args.profile, Args.force) != "in"]
     if Missed:
         Log_Print("login", "still signed out: " + ", ".join(Missed))
         return 2
@@ -301,6 +301,7 @@ def Parser_Build() -> argparse.ArgumentParser:
     Login_Obj = Sub_Obj.add_parser("login", help="Sign in with the saved email and password when Chrome is signed out")
     Login_Obj.add_argument("platforms", nargs="*", choices=Accounts.Platform_List)
     Login_Obj.add_argument("--profile", default="main")
+    Login_Obj.add_argument("--force", action="store_true", help="Try the saved password again after a rejection")
 
     Post_Obj = Sub_Obj.add_parser("post", help="Upload now, or schedule on the sites that support it")
     Post_Obj.add_argument("video")
