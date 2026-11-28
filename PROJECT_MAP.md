@@ -26,7 +26,7 @@ Short-form video factory. Python pipelines mix stripped audio with the Dark Luxu
 | `scripts/discovery/` | Core Python package: store, catalog, jobs, weekly, publishing, analytics |
 | `scripts/*.py` (top level) | Pipeline programs (`mix_montage`, `speech_*`, `imessage_*`, `build_*`; `broll_*`, `montage_*`, `motivation_*` legacy) |
 | `scripts/mix_montage.py` | **Default montage.** Any audio (`library/audio/`) + any Dark Luxury clips (`library/broll/`), optional LUT, saves `.plan.json` |
-| `library/` | Gitignored media: `broll/` (430 Dark Luxury 4K vertical clips), `luts/`, `audio/` (435 stripped mp3s) |
+| `library/` | Gitignored media: `broll/` (430 Dark Luxury 4K vertical clips), `luts/`, `audio/` (435 stripped mp3s), `rejected/` (clips never to use; move a clip here to drop it) |
 | `scripts/source_inbox/` | URL-list downloader into `downloads/inbox/` |
 | `scripts/*.ps1` | Start/stop dev, weekly scheduled task, brother sync, pause production |
 | `discovery/schema.sql` | SQLite schema (source of truth) |
