@@ -330,7 +330,8 @@ def Segment_Build(
     Segment_List: list[Segment_Plan] = []
     Filled_Sec = 0.0
     Clip_Index = 0
-    while Filled_Sec < Total_Sec + 0.4:
+    # Stop once video covers audio + 0.1s; a higher bar let the tail land where no cut (>=0.5s) fits and raised.
+    while Filled_Sec < Total_Sec + 0.1:
         Clip_Path = Clip_Order[Clip_Index % len(Clip_Order)]
         Clip_Index += 1
         Clip_Sec = Durations.Duration_Get(Clip_Path)
