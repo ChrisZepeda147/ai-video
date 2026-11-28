@@ -1,102 +1,336 @@
 #!/usr/bin/env python3
 """
-Post one video to TikTok, YouTube Shorts, Instagram Reels and Facebook Reels through each
-site's own web upload page, in Chrome, with saved signed-in profiles. No API keys.
+Post one video to TikTok, YouTube Shorts, Instagram Reels, and Facebook Reels
+through each site's web uploader, in Chrome, with saved profiles.
 
-Profiles: data/publishing/<platform>_browser_profiles/<profile>/
+Login is automatic from data/publishing/browser-accounts.json.
+The only prompt is the caption, and only when none was passed and no
+<video>.caption.txt (or .post.txt) sits next to the file.
 
 Examples:
-  python scripts/social_upload.py login youtube instagram facebook
-  python scripts/social_upload.py post downloads/mixes/2026-11-28/thousand.mp4 --caption "..." --hashtags "#fyp #motivation"
-  python scripts/social_upload.py post <mp4> --caption "..." --platforms youtube,instagram --schedule "2026-11-29 07:00"
+  python scripts/social_upload.py status
+  python scripts/social_upload.py login
+  python scripts/social_upload.py post downloads/mixes/2026-11-28/clip.mp4 --caption "Stay locked in" --hashtags "#fyp #motivation"
+  python scripts/social_upload.py post clip.mp4 --schedule "2026-11-29 13:00" --platforms tiktok,youtube,instagram,facebook
+  python scripts/social_upload.py run-due
+  python scripts/social_upload.py install-task
 
---schedule: TikTok, YouTube and Facebook queue the post on the site. Instagram's web
-uploader cannot schedule, so Instagram is skipped for scheduled posts unless --instagram-now.
+--schedule uses each site's own scheduler for TikTok, YouTube, and Facebook.
+Instagram's web uploader cannot schedule, so that post waits in
+data/publishing/post_queue.json until run-due (or the 15-minute task) publishes it.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
-import re
-import sys
 import subprocess
+import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import facebook_browser_upload as Facebook_Mod  # noqa: E402
+import instagram_browser_upload as Instagram_Mod  # noqa: E402
+import social_accounts as Accounts  # noqa: E402
+import social_caption as Caption_Mod  # noqa: E402
+import social_queue as Queue_Mod  # noqa: E402
+import social_schedule as Schedule_Mod  # noqa: E402
+import social_session as Session_Mod  # noqa: E402
 import tiktok_browser_upload as Tiktok_Mod  # noqa: E402
+import youtube_browser_upload as Youtube_Mod  # noqa: E402
 
-Project_Root = Path(__file__).resolve().parent.parent
-Publishing_Root = Project_Root / "data" / "publishing"
-Platform_List = ("tiktok", "youtube", "instagram", "facebook")
-Login_Url = {
-    "tiktok": "https://www.tiktok.com/tiktokstudio/upload",
-    "youtube": "https://studio.youtube.com",
-    "instagram": "https://www.instagram.com/accounts/login/",
-    "facebook": "https://www.facebook.com/login",
-}
+Task_Name = "AiVideo-Social-Post"
 
 
 def Log_Print(Platform_Name: str, Message_Text: str) -> None:
     print(f"[{Platform_Name}] {Message_Text}", flush=True)
 
 
-def Profile_Dir_Get(Platform_Name: str, Profile_Name: str) -> Path:
-    if Platform_Name not in Platform_List:
-        raise SystemExit(f"Unknown platform: {Platform_Name}")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", Profile_Name):
-        raise SystemExit(f"Bad profile name: {Profile_Name}")
-    return Publishing_Root / f"{Platform_Name}_browser_profiles" / Profile_Name
+def Platform_List_Parse(Text_Value: str) -> list[str]:
+    Names = [Part.strip().lower() for Part in Text_Value.split(",") if Part.strip()]
+    Bad_Names = [Name for Name in Names if Name not in Accounts.Platform_List]
+    if Bad_Names or not Names:
+        raise SystemExit(f"Platforms must be one or more of: {', '.join(Accounts.Platform_List)}")
+    return [Name for Name in Accounts.Platform_List if Name in set(Names)]
 
 
-def Login_One(Platform_Name: str, Profile_Name: str) -> None:
-    from playwright.sync_api import sync_playwright
+def Caption_Collect(Video_Path: Path, Caption_Text: str, Hashtag_Text: str, No_Caption: bool) -> str:
+    Joined_Text = Caption_Mod.Caption_Join(Caption_Text, Hashtag_Text)
+    if Joined_Text:
+        return Joined_Text
+    Sidecar_Text = Caption_Mod.Caption_Sidecar_Read(Video_Path)
+    if Sidecar_Text:
+        Log_Print("caption", "using the caption file next to the video")
+        return Sidecar_Text
+    if No_Caption:
+        return ""
+    if not sys.stdin.isatty():
+        raise SystemExit(
+            "Caption missing. Pass --caption, add a .caption.txt next to the video, or run this in a terminal and type it."
+        )
+    print("Caption missing. Type the post caption, then Enter.", flush=True)
+    return input("> ").strip()
 
-    with sync_playwright() as Playwright_Manager:
-        Browser_Context = Tiktok_Mod.Context_Launch(Playwright_Manager, Profile_Dir_Get(Platform_Name, Profile_Name))
-        Browser_Page = Browser_Context.pages[0] if Browser_Context.pages else Browser_Context.new_page()
-        Browser_Page.goto(Login_Url[Platform_Name], wait_until="domcontentloaded", timeout=60_000)
-        Log_Print(Platform_Name, "Sign in in this window, then close it.")
+
+def Tiktok_Post(Video_Path: Path, Caption_Text: str, Schedule_Text: str, Profile_Name: str) -> int:
+    When_Text = ""
+    if Schedule_Text:
+        When_Value = Schedule_Mod.Schedule_Parse(Schedule_Text)
+        Fitted = Schedule_Mod.Schedule_Tiktok_Fit(When_Value, dt.datetime.now())
+        if Fitted != When_Value.replace(second=0, microsecond=0):
+            Log_Print("tiktok", f"schedule moved to {Fitted.strftime('%Y-%m-%d %H:%M')} (5-minute steps)")
+        When_Text = Fitted.strftime("%Y-%m-%d %H:%M")
+    Args = argparse.Namespace(
+        video=str(Video_Path),
+        profile=Profile_Name,
+        caption=" ".join(Caption_Text.split()),
+        hashtags="",
+        privacy="everyone",
+        schedule=When_Text,
+        review=False,
+        keep_open=False,
+        check=False,
+    )
+    return Tiktok_Mod.Upload_Run(Args)
+
+
+def Queue_Platform(
+    Video_Path: Path,
+    Caption_Text: str,
+    Platform_Name: str,
+    Schedule_Text: str,
+    Profile_Name: str,
+    Caption_Skip: bool,
+) -> int:
+    Job_ID = Queue_Mod.Queue_Add(
+        Video_Path,
+        Caption_Text,
+        Platform_Name,
+        Schedule_Text,
+        Profile_Name,
+        Caption_Skip=Caption_Skip,
+    )
+    Log_Print(Platform_Name, f"queued {Job_ID} for {Schedule_Text}")
+    return 0
+
+
+def Platform_Post(
+    Platform_Name: str,
+    Video_Path: Path,
+    Caption_Text: str,
+    Schedule_Text: str,
+    Profile_Name: str,
+    Caption_Skip: bool,
+) -> int:
+    if Platform_Name == "tiktok":
+        return Tiktok_Post(Video_Path, Caption_Text, Schedule_Text, Profile_Name)
+    if Platform_Name == "youtube":
+        return Youtube_Mod.Upload_Run(Video_Path, Caption_Text, Schedule_Text, Profile_Name)
+    if Platform_Name == "instagram" and Schedule_Text:
+        return Queue_Platform(Video_Path, Caption_Text, Platform_Name, Schedule_Text, Profile_Name, Caption_Skip)
+    if Platform_Name == "instagram":
+        return Instagram_Mod.Upload_Run(Video_Path, Caption_Text, "", Profile_Name)
+    Code = Facebook_Mod.Upload_Run(Video_Path, Caption_Text, Schedule_Text, Profile_Name)
+    if Code == 3 and Schedule_Text:
+        return Queue_Platform(Video_Path, Caption_Text, Platform_Name, Schedule_Text, Profile_Name, Caption_Skip)
+    return Code
+
+
+def Post_Run(Args: argparse.Namespace) -> int:
+    Video_Path = Path(Args.video).resolve()
+    if not Video_Path.is_file():
+        raise SystemExit(f"Not a video file: {Video_Path}")
+    Platforms = Platform_List_Parse(Args.platforms)
+    Caption_Text = Caption_Collect(Video_Path, Args.caption, Args.hashtags, Args.no_caption)
+    if Args.schedule:
+        Schedule_Mod.Schedule_Parse(Args.schedule)
+    Results: dict[str, int] = {}
+    for Platform_Name in Platforms:
         try:
-            while not Browser_Page.is_closed():
-                Browser_Page.wait_for_timeout(1000)
-        except Exception:
-            pass
-        try:
-            Browser_Context.close()
-        except Exception:
-            pass
-        Log_Print(Platform_Name, "Window closed.")
+            Results[Platform_Name] = Platform_Post(
+                Platform_Name,
+                Video_Path,
+                Caption_Text,
+                Args.schedule,
+                Args.profile,
+                Args.no_caption,
+            )
+        except (SystemExit, ValueError) as Error_Caught:
+            Message_Text = Error_Caught.code if isinstance(Error_Caught, SystemExit) else Error_Caught
+            Log_Print(Platform_Name, str(Message_Text))
+            Results[Platform_Name] = 1
+    for Platform_Name, Code in Results.items():
+        Log_Print(Platform_Name, f"exit {Code}")
+    if any(Code != 0 for Code in Results.values()):
+        return 1
+    return 0
+
+
+def Status_Run(Args: argparse.Namespace) -> int:
+    Platforms = list(Args.platforms) or list(Accounts.Platform_List)
+    Missed = [Name for Name in Platforms if not Session_Mod.Status_One(Name, Args.profile)]
+    if Missed:
+        return 2
+    return 0
 
 
 def Login_Run(Args: argparse.Namespace) -> int:
-    if len(Args.platforms) == 1:
-        Login_One(Args.platforms[0], Args.profile)
-        return 0
-    # One process per window: Playwright's sync API is not shared across threads.
-    Proc_List = [
-        subprocess.Popen([sys.executable, __file__, "login", Platform_Name, "--profile", Args.profile])
-        for Platform_Name in Args.platforms
-    ]
-    for Proc_Obj in Proc_List:
-        Proc_Obj.wait()
+    Platforms = list(Args.platforms) or list(Accounts.Platform_List)
+    Missed = [Name for Name in Platforms if Session_Mod.Login_One(Name, Args.profile) != "in"]
+    if Missed:
+        Log_Print("login", "still signed out: " + ", ".join(Missed))
+        return 2
     return 0
+
+
+def Job_Publish(Job: dict) -> int:
+    Video_Path = Path(Job["Video_Path"])
+    Platform_Name = Job["Platform_Name"]
+    if Platform_Name == "instagram":
+        return Instagram_Mod.Upload_Run(Video_Path, Job.get("Caption_Text") or "", "", Job.get("Profile_Name") or "main")
+    if Platform_Name == "facebook":
+        return Facebook_Mod.Upload_Run(Video_Path, Job.get("Caption_Text") or "", "", Job.get("Profile_Name") or "main")
+    Log_Print(Platform_Name, "queue only posts Instagram and Facebook")
+    return 1
+
+
+def Run_Due() -> int:
+    Lock_Path = Queue_Mod.Queue_Path_Get().with_suffix(".lock")
+    if not Queue_Mod.Lock_Take(Lock_Path):
+        Log_Print("queue", "another run is active")
+        return 0
+    try:
+        return Due_Publish()
+    finally:
+        Queue_Mod.Lock_Release(Lock_Path)
+
+
+def Due_Publish() -> int:
+    Payload = Queue_Mod.Queue_Load()
+    Now_Value = dt.datetime.now()
+    Changed = False
+    Failed = False
+    for Job in Payload["jobs"]:
+        if Job.get("Job_Status") != "pending":
+            continue
+        When_Value = Schedule_Mod.Schedule_Parse(Job["Schedule_Text"])
+        if When_Value > Now_Value:
+            continue
+        if not (Job.get("Caption_Text") or "").strip() and not Job.get("Caption_Skip"):
+            Log_Print(Job["Platform_Name"], f"{Job['Job_ID']} needs a caption")
+            continue
+        Attempts = int(Job.get("Attempt_Count") or 0)
+        if Attempts >= 3:
+            Job["Job_Status"] = "failed"
+            Changed = True
+            Failed = True
+            continue
+        try:
+            Code = Job_Publish(Job)
+        except (SystemExit, ValueError) as Error_Caught:
+            Message_Text = Error_Caught.code if isinstance(Error_Caught, SystemExit) else Error_Caught
+            Log_Print(Job["Platform_Name"], str(Message_Text))
+            Code = 1
+        Job["Attempt_Count"] = Attempts + 1
+        Changed = True
+        if Code == 0:
+            Job["Job_Status"] = "posted"
+            Job["Last_Error"] = ""
+            continue
+        Job["Last_Error"] = f"exit {Code}"
+        Failed = True
+        if Job["Attempt_Count"] >= 3:
+            Job["Job_Status"] = "failed"
+    if Changed:
+        Queue_Mod.Queue_Save(Payload)
+    else:
+        Log_Print("queue", "nothing due")
+    if Failed:
+        return 1
+    return 0
+
+
+def Task_Command() -> str:
+    Script_Path = Path(__file__).resolve()
+    return f'"{sys.executable}" "{Script_Path}" run-due'
+
+
+def Task_Install() -> int:
+    Result = subprocess.run(
+        [
+            "schtasks",
+            "/Create",
+            "/TN",
+            Task_Name,
+            "/SC",
+            "MINUTE",
+            "/MO",
+            "15",
+            "/F",
+            "/RL",
+            "LIMITED",
+            "/TR",
+            Task_Command(),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    print((Result.stdout or Result.stderr).strip(), flush=True)
+    return Result.returncode
+
+
+def Task_Remove() -> int:
+    Result = subprocess.run(
+        ["schtasks", "/Delete", "/TN", Task_Name, "/F"],
+        capture_output=True,
+        text=True,
+    )
+    print((Result.stdout or Result.stderr).strip(), flush=True)
+    return Result.returncode
 
 
 def Parser_Build() -> argparse.ArgumentParser:
     Parser_Obj = argparse.ArgumentParser(description="Post a video to every platform through the websites.")
     Sub_Obj = Parser_Obj.add_subparsers(dest="command", required=True)
-    Login_Obj = Sub_Obj.add_parser("login", help="Open sign-in windows for saved profiles")
-    Login_Obj.add_argument("platforms", nargs="+", choices=Platform_List)
+
+    Status_Obj = Sub_Obj.add_parser("status", help="Check Chrome sign-in for each platform")
+    Status_Obj.add_argument("platforms", nargs="*", choices=Accounts.Platform_List)
+    Status_Obj.add_argument("--profile", default="main")
+
+    Login_Obj = Sub_Obj.add_parser("login", help="Sign in with the saved email and password when Chrome is signed out")
+    Login_Obj.add_argument("platforms", nargs="*", choices=Accounts.Platform_List)
     Login_Obj.add_argument("--profile", default="main")
+
+    Post_Obj = Sub_Obj.add_parser("post", help="Upload now, or schedule on the sites that support it")
+    Post_Obj.add_argument("video")
+    Post_Obj.add_argument("--caption", default="")
+    Post_Obj.add_argument("--hashtags", default="")
+    Post_Obj.add_argument("--platforms", default="tiktok,youtube,instagram,facebook")
+    Post_Obj.add_argument("--schedule", default="", help='Local time "YYYY-MM-DD HH:MM"')
+    Post_Obj.add_argument("--profile", default="main")
+    Post_Obj.add_argument("--no-caption", action="store_true", help="Post with an empty caption")
+
+    Sub_Obj.add_parser("run-due", help="Publish queued Instagram/Facebook posts whose time has arrived")
+    Sub_Obj.add_parser("install-task", help="Run run-due every 15 minutes")
+    Sub_Obj.add_parser("uninstall-task", help="Remove the 15-minute task")
     return Parser_Obj
 
 
 def main() -> int:
     Args = Parser_Build().parse_args()
+    if Args.command == "status":
+        return Status_Run(Args)
     if Args.command == "login":
         return Login_Run(Args)
+    if Args.command == "post":
+        return Post_Run(Args)
+    if Args.command == "run-due":
+        return Run_Due()
+    if Args.command == "install-task":
+        return Task_Install()
+    if Args.command == "uninstall-task":
+        return Task_Remove()
     return 1
 
 

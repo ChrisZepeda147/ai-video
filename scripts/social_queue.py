@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import uuid
 from pathlib import Path
 
@@ -40,6 +41,7 @@ def Queue_Add(
     Platform_Name: str,
     Schedule_Text: str,
     Profile_Name: str,
+    Caption_Skip: bool = False,
     Path_Value: Path | None = None,
 ) -> str:
     Payload = Queue_Load(Path_Value)
@@ -49,6 +51,7 @@ def Queue_Add(
             "Job_ID": Job_ID,
             "Video_Path": str(Video_Path),
             "Caption_Text": Caption_Text,
+            "Caption_Skip": Caption_Skip,
             "Platform_Name": Platform_Name,
             "Schedule_Text": Schedule_Text,
             "Profile_Name": Profile_Name,
@@ -62,6 +65,8 @@ def Queue_Add(
 
 
 def Lock_Take(Lock_Path: Path) -> bool:
+    if Lock_Path.exists() and time.time() - Lock_Path.stat().st_mtime > 45 * 60:
+        Lock_Release(Lock_Path)
     try:
         Descriptor = os.open(str(Lock_Path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:

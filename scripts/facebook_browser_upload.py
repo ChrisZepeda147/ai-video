@@ -56,7 +56,9 @@ def Caption_Fill(Browser_Page, Caption_Text: str) -> None:
 
 
 def Schedule_Apply(Browser_Page, When_Value: dt.datetime) -> bool:
-    Schedule_Loc = Browser_Page.get_by_text(re.compile(r"^Schedule$", re.I))
+    Schedule_Loc = Browser_Page.get_by_role("switch", name=re.compile(r"Schedule", re.I))
+    if not Schedule_Loc.count():
+        Schedule_Loc = Browser_Page.get_by_role("radio", name=re.compile(r"Schedule", re.I))
     if not Schedule_Loc.count():
         return False
     Schedule_Loc.first.click()

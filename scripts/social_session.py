@@ -142,29 +142,59 @@ def Tiktok_Login_Submit(Browser_Page, Email_Text: str, Password_Text: str) -> No
     Browser_Page.locator('button[type="submit"]').first.click()
 
 
+def Youtube_Chooser_Click(Browser_Page, Email_Text: str) -> None:
+    Chooser_Loc = Browser_Page.get_by_text(re.compile(r"Choose an account|Use another account", re.I))
+    if not Chooser_Loc.count():
+        return
+    Match_Loc = Browser_Page.get_by_text(re.compile(re.escape(Email_Text), re.I))
+    if Match_Loc.count():
+        Match_Loc.first.click()
+        Browser_Page.wait_for_timeout(2000)
+        return
+    Browser_Page.get_by_text(re.compile(r"Use another account", re.I)).first.click()
+    Browser_Page.wait_for_timeout(2000)
+
+
 def Youtube_Login_Submit(Browser_Page, Email_Text: str, Password_Text: str) -> None:
     if "accounts.google.com" not in (Browser_Page.url or ""):
         Browser_Page.goto("https://accounts.google.com/ServiceLogin", wait_until="domcontentloaded", timeout=60_000)
         Browser_Page.wait_for_timeout(1500)
-    Field_Fill(Browser_Page.locator("#identifierId").first, Email_Text, "email")
-    Browser_Page.locator("#identifierNext").first.click()
-    Browser_Page.wait_for_timeout(2000)
-    Field_Fill(Browser_Page.locator('input[name="Passwd"]').first, Password_Text, "password")
+    Youtube_Chooser_Click(Browser_Page, Email_Text)
+    Email_Loc = Browser_Page.locator("#identifierId")
+    if Email_Loc.count() and Email_Loc.first.is_visible():
+        Field_Fill(Email_Loc.first, Email_Text, "email")
+        Browser_Page.locator("#identifierNext").first.click()
+        Browser_Page.wait_for_timeout(2000)
+    Pass_Loc = Browser_Page.locator('input[name="Passwd"]')
+    Pass_Loc.first.wait_for(state="visible", timeout=20_000)
+    Field_Fill(Pass_Loc.first, Password_Text, "password")
     Browser_Page.locator("#passwordNext").first.click()
 
 
 def Instagram_Login_Submit(Browser_Page, Email_Text: str, Password_Text: str) -> None:
-    if "/accounts/login" not in (Browser_Page.url or ""):
+    User_Loc = Browser_Page.get_by_placeholder(re.compile(r"Mobile number, username or email", re.I))
+    if not User_Loc.count():
+        User_Loc = Browser_Page.locator('input[name="username"]')
+    Pass_Loc = Browser_Page.get_by_placeholder(re.compile(r"^Password$", re.I))
+    if not Pass_Loc.count():
+        Pass_Loc = Browser_Page.locator('input[name="password"]')
+    if not User_Loc.count():
         Browser_Page.goto("https://www.instagram.com/accounts/login/", wait_until="domcontentloaded", timeout=60_000)
         Browser_Page.wait_for_timeout(1500)
         Banner_Dismiss(Browser_Page)
-    Field_Fill(Browser_Page.locator('input[name="username"]').first, Email_Text, "username")
-    Field_Fill(Browser_Page.locator('input[name="password"]').first, Password_Text, "password")
+        User_Loc = Browser_Page.get_by_placeholder(re.compile(r"Mobile number, username or email", re.I))
+        Pass_Loc = Browser_Page.get_by_placeholder(re.compile(r"^Password$", re.I))
+    Field_Fill(User_Loc.first, Email_Text, "username")
+    Field_Fill(Pass_Loc.first, Password_Text, "password")
+    Login_Button = Browser_Page.get_by_role("button", name=re.compile(r"^Log in$", re.I))
+    if Login_Button.count():
+        Login_Button.first.click()
+        return
     Browser_Page.locator('button[type="submit"]').first.click()
 
 
 def Facebook_Login_Submit(Browser_Page, Email_Text: str, Password_Text: str) -> None:
-    if "/login" not in (Browser_Page.url or ""):
+    if "/login" not in (Browser_Page.url or "") and not Browser_Page.locator('input[name="email"], #email').count():
         Browser_Page.goto("https://www.facebook.com/login", wait_until="domcontentloaded", timeout=60_000)
         Browser_Page.wait_for_timeout(1500)
         Banner_Dismiss(Browser_Page)
@@ -173,10 +203,12 @@ def Facebook_Login_Submit(Browser_Page, Email_Text: str, Password_Text: str) -> 
         Email_Loc = Browser_Page.locator('input[name="email"]')
     Pass_Loc = Browser_Page.locator("#pass")
     if not Pass_Loc.count():
-        Pass_Loc = Browser_Page.locator('input[name="pass"]')
+        Pass_Loc = Browser_Page.locator('input[name="pass"], input[type="password"]')
     Field_Fill(Email_Loc.first, Email_Text, "email")
     Field_Fill(Pass_Loc.first, Password_Text, "password")
-    Login_Button = Browser_Page.locator('button[name="login"], input[name="login"], button[data-testid="royal_login_button"]')
+    Login_Button = Browser_Page.get_by_role("button", name=re.compile(r"^Log in$", re.I))
+    if not Login_Button.count():
+        Login_Button = Browser_Page.locator('div[role="button"]:has-text("Log in"), button[name="login"]')
     Login_Button.first.click()
 
 
