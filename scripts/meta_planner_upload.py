@@ -168,8 +168,9 @@ def Date_Set(Browser_Page, Index: int, When_Value: dt.datetime) -> None:
     Browser_Page.keyboard.press("Escape")
     Browser_Page.wait_for_timeout(400)
     Shown_Date = Date_Loc.input_value()
+    Numeric_Date = When_Value.strftime("%m/%d/%Y")
     Day_Hit = re.search(rf"\b{When_Value.day}\b", Shown_Date) is not None
-    if When_Value.strftime("%b") not in Shown_Date or not Day_Hit:
+    if Numeric_Date not in Shown_Date and not (When_Value.strftime("%b") in Shown_Date and Day_Hit):
         raise Upload_Failed(f"Planner date shows {Shown_Date}, wanted {Date_Text}")
 
 
@@ -202,7 +203,9 @@ def Schedule_Fill(Browser_Page, When_Value: dt.datetime, Want_Facebook: bool, Wa
     Date_Values = Browser_Page.locator('input[placeholder="mm/dd/yyyy"]')
     for Index in range(int(Want_Facebook) + int(Want_Instagram)):
         Shown_Date = Date_Values.nth(Index).input_value()
-        if Want_Text.split(",")[0] not in Shown_Date:
+        Numeric_Date = When_Value.strftime("%m/%d/%Y")
+        Month_Hit = Want_Text.split(",")[0] in Shown_Date or Numeric_Date in Shown_Date
+        if not Month_Hit:
             raise Upload_Failed(f"Planner date did not stick. Shows {Shown_Date}, wanted {Want_Text}")
 
 
