@@ -1,0 +1,164 @@
+"""Post or schedule a video in YouTube Studio with the saved Chrome profile."""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import social_caption as Caption_Mod  # noqa: E402
+import social_schedule as Schedule_Mod  # noqa: E402
+import social_session as Session_Mod  # noqa: E402
+
+Video_Ext_Allow = {".mp4", ".mov", ".webm"}
+Shot_Root = Session_Mod.Accounts.Project_Root / "data" / "publishing" / "upload_shots"
+
+
+class Upload_Failed(RuntimeError):
+    pass
+
+
+def Log_Print(Message_Text: str) -> None:
+    print(f"[youtube] {Message_Text}", flush=True)
+
+
+def Shot_Save(Browser_Page, Shot_Dir: Path, Shot_Name: str) -> None:
+    try:
+        Shot_Dir.mkdir(parents=True, exist_ok=True)
+        Browser_Page.screenshot(path=str(Shot_Dir / f"{Shot_Name}.png"), full_page=False)
+    except Exception as Error_Caught:
+        Log_Print(f"screenshot {Shot_Name} skipped: {Error_Caught}")
+
+
+def Box_Replace(Browser_Page, Locator_Obj, Text_Value: str) -> None:
+    Locator_Obj.click()
+    Browser_Page.keyboard.press("Control+A")
+    Browser_Page.keyboard.press("Backspace")
+    Browser_Page.keyboard.insert_text(Text_Value)
+
+
+def File_Set(Browser_Page, Video_Path: Path) -> None:
+    Browser_Page.goto("https://www.youtube.com/upload", wait_until="domcontentloaded", timeout=60_000)
+    Browser_Page.locator('input[type="file"]').first.wait_for(state="attached", timeout=60_000)
+    Log_Print(f"Uploading {Video_Path.name}")
+    Browser_Page.locator('input[type="file"]').first.set_input_files(str(Video_Path))
+    Browser_Page.locator("#title-textarea #textbox").first.wait_for(state="visible", timeout=120_000)
+
+
+def Details_Fill(Browser_Page, Title_Text: str, Caption_Text: str) -> None:
+    Box_Replace(Browser_Page, Browser_Page.locator("#title-textarea #textbox").first, Title_Text)
+    Description_Loc = Browser_Page.locator("#description-textarea #textbox")
+    if Description_Loc.count() and Caption_Text:
+        Box_Replace(Browser_Page, Description_Loc.first, Caption_Text)
+    Kids_Loc = Browser_Page.locator('tp-yt-paper-radio-button[name="VIDEO_MADE_FOR_KIDS_NOT_MFK"]')
+    if Kids_Loc.count():
+        Kids_Loc.first.click()
+    Log_Print(f"Title set: {Title_Text}")
+
+
+def Next_Until_Visibility(Browser_Page) -> None:
+    for _Step in range(4):
+        if Browser_Page.locator('tp-yt-paper-radio-button[name="SCHEDULE"]').count():
+            return
+        if Browser_Page.locator('tp-yt-paper-radio-button[name="PUBLIC"]').count():
+            return
+        Next_Loc = Browser_Page.locator("#next-button")
+        if not Next_Loc.count():
+            raise Upload_Failed("YouTube Next button missing")
+        Deadline = dt.datetime.now() + dt.timedelta(seconds=180)
+        while dt.datetime.now() < Deadline:
+            Disabled_Text = (Next_Loc.get_attribute("aria-disabled") or "").lower()
+            if Disabled_Text != "true":
+                break
+            Browser_Page.wait_for_timeout(2000)
+        Next_Loc.click()
+        Browser_Page.wait_for_timeout(1200)
+    raise Upload_Failed("YouTube visibility step did not open")
+
+
+def Schedule_Apply(Browser_Page, When_Value: dt.datetime) -> None:
+    Schedule_Loc = Browser_Page.locator('tp-yt-paper-radio-button[name="SCHEDULE"]')
+    if not Schedule_Loc.count():
+        raise Upload_Failed("YouTube schedule control not found")
+    Schedule_Loc.first.click()
+    Browser_Page.wait_for_timeout(800)
+    Date_Text = When_Value.strftime("%b %d, %Y").replace(" 0", " ")
+    Time_Text = When_Value.strftime("%I:%M %p").lstrip("0")
+    Date_Loc = Browser_Page.locator("ytcp-date-picker input, input[aria-label*='Date' i]").first
+    Time_Loc = Browser_Page.locator("#time-of-day-container input, input[aria-label*='Time' i]").first
+    Box_Replace(Browser_Page, Date_Loc, Date_Text)
+    Browser_Page.keyboard.press("Enter")
+    Browser_Page.wait_for_timeout(400)
+    Box_Replace(Browser_Page, Time_Loc, Time_Text)
+    Browser_Page.keyboard.press("Enter")
+    Browser_Page.wait_for_timeout(600)
+    Shown_Date = Date_Loc.input_value()
+    Shown_Time = Time_Loc.input_value()
+    if Date_Text.lower() not in Shown_Date.lower() or When_Value.strftime("%M") not in Shown_Time:
+        raise Upload_Failed(f"YouTube schedule shows {Shown_Date} {Shown_Time}, wanted {Date_Text} {Time_Text}")
+    Log_Print(f"Scheduled for {Date_Text} {Time_Text}")
+
+
+def Public_Apply(Browser_Page) -> None:
+    Public_Loc = Browser_Page.locator('tp-yt-paper-radio-button[name="PUBLIC"]')
+    if Public_Loc.count():
+        Public_Loc.first.click()
+
+
+def Done_Click(Browser_Page, Schedule_On: bool) -> None:
+    Button_Loc = Browser_Page.locator("#done-button")
+    Button_Loc.wait_for(state="visible", timeout=30_000)
+    Label_Text = Button_Loc.inner_text(timeout=10_000)
+    Want_Text = "schedule" if Schedule_On else "publish"
+    if Want_Text not in Label_Text.lower():
+        raise Upload_Failed(f"Done button says {Label_Text!r}, wanted {Want_Text}")
+    Button_Loc.click()
+    Browser_Page.wait_for_timeout(4000)
+    Log_Print("YouTube accepted the video.")
+
+
+def Upload_Run(
+    Video_Path: Path,
+    Caption_Text: str,
+    Schedule_Text: str,
+    Profile_Name: str,
+    Keep_Open: bool = False,
+) -> int:
+    if not Video_Path.is_file() or Video_Path.suffix.lower() not in Video_Ext_Allow:
+        raise SystemExit(f"Not a video file: {Video_Path}")
+    When_Value = Schedule_Mod.Schedule_Parse(Schedule_Text) if Schedule_Text else None
+    if When_Value:
+        Window_Error = Schedule_Mod.Schedule_Window_Error("youtube", When_Value, dt.datetime.now())
+        if Window_Error:
+            raise SystemExit(Window_Error)
+    Title_Text = Caption_Mod.Title_From_Caption(Caption_Text, Video_Path.stem.replace("-", " "))
+    Shot_Dir = Shot_Root / dt.date.today().isoformat() / f"youtube-{Video_Path.stem}"
+    Playwright_Manager, Browser_Context, Browser_Page = Session_Mod.Context_Open("youtube", Profile_Name)
+    try:
+        Result_Text = Session_Mod.Ensure_On_Page(Browser_Page, Browser_Context, "youtube", Profile_Name)
+        if Result_Text != "in":
+            Log_Print(f"Login blocked: {Result_Text}")
+            return 2
+        File_Set(Browser_Page, Video_Path)
+        Details_Fill(Browser_Page, Title_Text, Caption_Text)
+        Shot_Save(Browser_Page, Shot_Dir, "1_details")
+        Next_Until_Visibility(Browser_Page)
+        if When_Value:
+            Schedule_Apply(Browser_Page, When_Value)
+        else:
+            Public_Apply(Browser_Page)
+        Shot_Save(Browser_Page, Shot_Dir, "2_visibility")
+        Done_Click(Browser_Page, bool(When_Value))
+        Shot_Save(Browser_Page, Shot_Dir, "3_done")
+        return 0
+    except Exception as Error_Caught:
+        Shot_Save(Browser_Page, Shot_Dir, "error")
+        Log_Print(f"FAILED: {Error_Caught}")
+        if Keep_Open:
+            Session_Mod.Tiktok_Mod.Window_Hold(Browser_Page, "Window left open. Close it when done.")
+        return 1
+    finally:
+        Session_Mod.Context_Close(Playwright_Manager, Browser_Context)
