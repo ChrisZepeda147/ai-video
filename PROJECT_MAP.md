@@ -26,6 +26,7 @@ Short-form video factory. Python pipelines mix stripped audio with the Dark Luxu
 | `scripts/discovery/` | Core Python package: store, catalog, jobs, weekly, publishing, analytics |
 | `scripts/*.py` (top level) | Pipeline programs (`mix_montage`, `speech_*`, `imessage_*`, `build_*`; `broll_*`, `montage_*`, `motivation_*` legacy) |
 | `scripts/mix_montage.py` | **Default montage.** Any audio (`library/audio/`) + any Dark Luxury clips (`library/broll/`), optional LUT, saves `.plan.json` |
+| `scripts/tiktok_browser_upload.py` | **TikTok posting.** Drives tiktok.com/tiktokstudio/upload in Chrome with the signed-in profile `data/publishing/tiktok_browser_profiles/main` (no API keys, no app review). `--review` stops before Post; screenshots `data/publishing/upload_shots/` |
 | `library/` | Gitignored media: `broll/` (430 Dark Luxury 4K vertical clips), `luts/`, `audio/` (435 stripped mp3s), `rejected/` (clips never to use; move a clip here to drop it) |
 | `scripts/source_inbox/` | URL-list downloader into `downloads/inbox/` |
 | `scripts/*.ps1` | Start/stop dev, weekly scheduled task, brother sync, pause production |
@@ -110,6 +111,7 @@ Discovery: `/discover` → `POST /api/discovery/discover` → `engine.run_multi_
 - New identifiers use `Subject_Action` naming (`.cursor/rules/subject-action-naming.mdc`); older code is snake_case.
 - `web/AGENTS.md`: Next.js version has breaking changes; read its docs before editing web code.
 - House look: every render gets the dark blue grade (`mix_montage.py:Grade_Filter`, on by default, `--no-grade` to skip). Use the same filter in any other render.
+- TikTok: post with `tiktok_browser_upload.py` (Playwright + installed Chrome). `tiktok_upload.py` (official API) has no token, and the dashboard's saved TikTok credentials are mock values. `data/publishing/` is gitignored (profiles, passwords).
 - B-roll default: `library/broll/Dark Luxury (N).mp4`, picked by N. Audio: `library/audio/<name>.mp3`. Build with `mix_montage.py`.
 - YouTube B-roll scraping is retired. `broll_*`, `build_motivation_job.py --broll-query` are legacy (still imported by weekly/direct montage). Speech download (`speech_*`) stays.
 - `caption-clean/finished/` and `old videos/` are empty; old B-roll was deleted 2026-11-27.
