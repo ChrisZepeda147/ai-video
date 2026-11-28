@@ -37,6 +37,7 @@ Lut_Root = Library_Root / "luts"
 Output_Root = Project_Root / "downloads" / "mixes"
 Used_Path = Project_Root / "data" / "mix_used.json"
 Duration_Cache_Path = Project_Root / "data" / "mix_duration_cache.json"
+Hook_Bank_Path = Project_Root / "content" / "hook_lines.json"
 
 Frame_Width = 1080
 Frame_Height = 1920
@@ -65,6 +66,7 @@ class Mix_Plan:
     Segments: list[Segment_Plan]
     Grade_On: bool = True
     Captions_On: bool = True
+    Hook_Text: str | None = None
 
 
 # ---------- tools ----------
@@ -118,6 +120,7 @@ def Used_Load() -> dict:
     Used_Data = Json_Load(Used_Path, {})
     Used_Data.setdefault("Audio_Used", [])
     Used_Data.setdefault("Clip_Uses", {})
+    Used_Data.setdefault("Hook_Uses", {})
     return Used_Data
 
 
@@ -216,6 +219,8 @@ Whisper_Model_Name = "small"
 Caption_Font_Size = 34
 Caption_Words_Max = 1
 Caption_Gap_Break_Sec = 0.45
+# Below this many spoken words per second the audio counts as music-only and gets a hook line instead.
+Speech_Words_Per_Sec_Min = 0.6
 
 
 def Transcript_Get(Audio_Path: Path) -> dict:
@@ -281,9 +286,27 @@ def Ass_Time(Seconds_Value: float) -> str:
     return f"{Hours_Value}:{Minutes_Value:02d}:{Secs_Value:02d}.{Centi_Value:02d}"
 
 
-def Captions_Ass_Write(Audio_Path: Path, Audio_Sec: float, Ass_Path: Path) -> int:
-    """Centered white captions, black outline, uppercase, one word at a time as it is spoken."""
-    Phrase_List = Phrase_Build(Transcript_Get(Audio_Path)["Words"])
+def Speech_Is_Present(Audio_Path: Path, Audio_Sec: float) -> bool:
+    Word_Count = len(Transcript_Get(Audio_Path)["Words"])
+    return Word_Count / max(Audio_Sec, 1.0) >= Speech_Words_Per_Sec_Min
+
+
+def Hook_Pick(Used_Data: dict, Rng: random.Random) -> str:
+    """Least-used line from content/hook_lines.json (fallback when no --hook is given)."""
+    Hook_List = Json_Load(Hook_Bank_Path, {"Hook_Lines": []})["Hook_Lines"]
+    if not Hook_List:
+        raise SystemExit(f"No speech in audio and no hook lines in {Hook_Bank_Path}. Pass --hook.")
+    Hook_Uses = Used_Data["Hook_Uses"]
+    return min(Hook_List, key=lambda h: (Hook_Uses.get(h, 0), Rng.random()))
+
+
+def Captions_Ass_Write(Audio_Path: Path, Audio_Sec: float, Ass_Path: Path, Hook_Text: str | None = None) -> int:
+    """Centered white captions, black outline, uppercase, one word at a time as it is spoken.
+    With Hook_Text (music-only audio): that one line stays on screen the whole video instead."""
+    if Hook_Text:
+        Phrase_List = [{"Phrase_Text": Hook_Text, "Start_Sec": 0.0, "End_Sec": Audio_Sec}]
+    else:
+        Phrase_List = Phrase_Build(Transcript_Get(Audio_Path)["Words"])
     Header_Text = (
         "[Script Info]\nScriptType: v4.00+\n"
         f"PlayResX: {Frame_Width}\nPlayResY: {Frame_Height}\nWrapStyle: 0\n\n"
@@ -395,8 +418,8 @@ def Video_Render(Plan_Value: Mix_Plan, Output_Path: Path) -> None:
         Output_Path.parent.mkdir(parents=True, exist_ok=True)
         Caption_Args: list[str] = []
         if Plan_Value.Captions_On:
-            Caption_Count = Captions_Ass_Write(Path(Plan_Value.Audio_Path), Plan_Value.Audio_Sec, Work_Dir / "captions.ass")
-            print(f"  captions: {Caption_Count} phrases", flush=True)
+            Caption_Count = Captions_Ass_Write(Path(Plan_Value.Audio_Path), Plan_Value.Audio_Sec, Work_Dir / "captions.ass", Plan_Value.Hook_Text)
+            print(f"  captions: {'hook: ' + Plan_Value.Hook_Text if Plan_Value.Hook_Text else str(Caption_Count) + ' phrases'}", flush=True)
             Caption_Args = ["-vf", "ass=captions.ass"]
         subprocess.run(
             [
@@ -424,6 +447,7 @@ def Plan_Load(Plan_Path: Path) -> Mix_Plan:
         Lut_Name=Plan_Data.get("Lut_Name"),
         Grade_On=Plan_Data.get("Grade_On", True),
         Captions_On=Plan_Data.get("Captions_On", True),
+        Hook_Text=Plan_Data.get("Hook_Text"),
         Segments=[Segment_Plan(**s) for s in Plan_Data["Segments"]],
     )
 
@@ -448,6 +472,8 @@ def Output_Path_Pick(Args_Value: argparse.Namespace, Audio_Path: Path, Mix_Index
 def Plan_Print(Plan_Value: Mix_Plan) -> None:
     Clip_Set = {s.Clip_Name for s in Plan_Value.Segments}
     print(f"Audio: {Path(Plan_Value.Audio_Path).name} ({Plan_Value.Audio_Sec:.1f}s)  LUT: {Plan_Value.Lut_Name or 'none'}  Grade: {'dark blue' if Plan_Value.Grade_On else 'off'}")
+    if Plan_Value.Hook_Text:
+        print(f"Hook: {Plan_Value.Hook_Text}")
     print(f"Segments: {len(Plan_Value.Segments)} from {len(Clip_Set)} clips")
     for Segment_Item in Plan_Value.Segments:
         print(f"  {Segment_Item.Start_Sec:7.2f} +{Segment_Item.Length_Sec:4.2f}s  {Segment_Item.Clip_Name}")
@@ -465,6 +491,8 @@ def Mix_Finish(Plan_Value: Mix_Plan, Output_Path: Path, Args_Value: argparse.Nam
         Used_Data["Audio_Used"].append(Audio_Used_Key)
     for Segment_Item in Plan_Value.Segments:
         Used_Data["Clip_Uses"][Segment_Item.Clip_Name] = Used_Data["Clip_Uses"].get(Segment_Item.Clip_Name, 0) + 1
+    if Plan_Value.Hook_Text:
+        Used_Data["Hook_Uses"][Plan_Value.Hook_Text] = Used_Data["Hook_Uses"].get(Plan_Value.Hook_Text, 0) + 1
     Json_Save(Used_Path, Used_Data)
 
 
@@ -508,6 +536,8 @@ def Command_Make(Args_Value: argparse.Namespace) -> int:
             Plan_Value.Grade_On = False
         if Args_Value.no_captions:
             Plan_Value.Captions_On = False
+        if Args_Value.hook:
+            Plan_Value.Hook_Text = Args_Value.hook
         Plan_Print(Plan_Value)
         if not Args_Value.dry_run:
             Out_Path = Path(Args_Value.out) if Args_Value.out else Path(Args_Value.plan).with_name(Path(Args_Value.plan).name.replace(".plan.json", "-v2.mp4"))
@@ -527,6 +557,11 @@ def Command_Make(Args_Value: argparse.Namespace) -> int:
             Audio_Sec = Durations.Duration_Get(Audio_Path)
             Segment_List = Segment_Build(Clip_Pool, Audio_Sec, Args_Value, Used_Data, Durations, Rng)
             Plan_Value = Mix_Plan(str(Audio_Path.resolve()), round(Audio_Sec, 3), Args_Value.lut, Segment_List, not Args_Value.no_grade, not Args_Value.no_captions)
+            if Plan_Value.Captions_On and not Args_Value.dry_run:
+                if Args_Value.hook:
+                    Plan_Value.Hook_Text = Args_Value.hook
+                elif not Speech_Is_Present(Audio_Path, Audio_Sec):
+                    Plan_Value.Hook_Text = Hook_Pick(Used_Data, Rng)
             print(f"\n=== Mix {Mix_Index + 1}/{len(Audio_List)}")
             Plan_Print(Plan_Value)
             if Args_Value.dry_run:
@@ -558,6 +593,7 @@ def Args_Parse(Argv: list[str] | None) -> argparse.Namespace:
     Make_Parser.add_argument("--clip-count", type=int, help="Use only N clips from the selection")
     Make_Parser.add_argument("--order", choices=["random", "given"], default="random", help="given = use clips in --clips order")
     Make_Parser.add_argument("--no-captions", action="store_true", help="Skip the centered word captions")
+    Make_Parser.add_argument("--hook", help="One on-screen line for the whole video (used instead of word captions). Auto-picked from content/hook_lines.json when the audio has no speech")
     Make_Parser.add_argument("--no-grade", action="store_true", help="Skip the default dark blue grade")
     Make_Parser.add_argument("--full-clips", action="store_true", help="Play each clip whole from its start; only the last clip is trimmed to end with the audio")
     Make_Parser.add_argument("--cut-min", type=float, default=2.0)
