@@ -221,6 +221,24 @@ Caption_Words_Max = 1
 Caption_Gap_Break_Sec = 0.45
 # Below this many spoken words per second the audio counts as music-only and gets a hook line instead.
 Speech_Words_Per_Sec_Min = 0.6
+# Hook line: left-aligned, wrapped to short stacked lines.
+Hook_Line_Chars_Max = 16
+Hook_Margin_Left = 90
+
+
+def Hook_Wrap(Hook_Text: str) -> str:
+    """Break the hook into short lines (ASS line break) so it stacks instead of running across one line."""
+    Line_List: list[str] = []
+    Current_Line = ""
+    for Word_Text in Hook_Text.split():
+        if Current_Line and len(Current_Line) + 1 + len(Word_Text) > Hook_Line_Chars_Max:
+            Line_List.append(Current_Line)
+            Current_Line = Word_Text
+        else:
+            Current_Line = f"{Current_Line} {Word_Text}".strip()
+    if Current_Line:
+        Line_List.append(Current_Line)
+    return r"\N".join(Line_List)
 
 
 def Transcript_Get(Audio_Path: Path) -> dict:
@@ -302,7 +320,7 @@ def Hook_Pick(Used_Data: dict, Rng: random.Random) -> str:
 
 def Captions_Ass_Write(Audio_Path: Path, Audio_Sec: float, Ass_Path: Path, Hook_Text: str | None = None) -> int:
     """Centered white captions, black outline, uppercase, one word at a time as it is spoken.
-    With Hook_Text (music-only audio): that one line stays on screen the whole video instead."""
+    With Hook_Text (music-only audio): that line stays on screen the whole video instead, stacked and left-aligned."""
     if Hook_Text:
         Phrase_List = [{"Phrase_Text": Hook_Text, "Start_Sec": 0.0, "End_Sec": Audio_Sec}]
     else:
@@ -315,7 +333,9 @@ def Captions_Ass_Write(Audio_Path: Path, Audio_Sec: float, Ass_Path: Path, Hook_
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
         "MarginR, MarginV, Encoding\n"
         f"Style: Caption,Arial,{Caption_Font_Size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
-        "0,0,0,0,100,100,0,0,1,2,1,5,90,90,0,1\n\n"
+        "0,0,0,0,100,100,0,0,1,2,1,5,90,90,0,1\n"
+        f"Style: Hook,Arial,{Caption_Font_Size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
+        f"0,0,0,0,100,100,0,0,1,2,1,4,{Hook_Margin_Left},90,0,1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     Event_Lines = []
@@ -323,9 +343,12 @@ def Captions_Ass_Write(Audio_Path: Path, Audio_Sec: float, Ass_Path: Path, Hook_
         if Phrase_Item["Start_Sec"] >= Audio_Sec:
             continue
         Phrase_Text = Phrase_Item["Phrase_Text"].upper().replace("{", "(").replace("}", ")")
+        Style_Name = "Hook" if Hook_Text else "Caption"
+        if Hook_Text:
+            Phrase_Text = Hook_Wrap(Phrase_Text)
         Start_Text = Ass_Time(Phrase_Item["Start_Sec"])
         End_Text = Ass_Time(min(Phrase_Item["End_Sec"], Audio_Sec))
-        Event_Lines.append(f"Dialogue: 0,{Start_Text},{End_Text},Caption,,0,0,0,,{Phrase_Text}")
+        Event_Lines.append(f"Dialogue: 0,{Start_Text},{End_Text},{Style_Name},,0,0,0,,{Phrase_Text}")
     Ass_Path.write_text(Header_Text + "\n".join(Event_Lines) + "\n", encoding="utf-8")
     return len(Event_Lines)
 
