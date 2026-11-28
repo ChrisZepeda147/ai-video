@@ -213,8 +213,8 @@ def Lut_Find(Lut_Name: str | None) -> Path | None:
 
 Transcript_Root = Project_Root / "data" / "mix_transcripts"
 Whisper_Model_Name = "small"
-Caption_Font_Size = 84
-Caption_Words_Max = 3
+Caption_Font_Size = 58
+Caption_Words_Max = 1
 Caption_Gap_Break_Sec = 0.45
 
 
@@ -267,7 +267,7 @@ def Phrase_Build(Word_List: list[dict]) -> list[dict]:
             Current_Words = []
     for Phrase_Index, Phrase_Item in enumerate(Phrase_List[:-1]):
         Next_Start = Phrase_List[Phrase_Index + 1]["Start_Sec"]
-        Phrase_Item["End_Sec"] = min(Next_Start, Phrase_Item["End_Sec"] + 0.6)
+        Phrase_Item["End_Sec"] = min(Next_Start, Phrase_Item["End_Sec"] + 0.3)
     if Phrase_List:
         Phrase_List[-1]["End_Sec"] += 0.4
     return Phrase_List
@@ -282,7 +282,7 @@ def Ass_Time(Seconds_Value: float) -> str:
 
 
 def Captions_Ass_Write(Audio_Path: Path, Audio_Sec: float, Ass_Path: Path) -> int:
-    """Centered white captions, black outline, uppercase, 1-3 words at a time."""
+    """Centered white captions, black outline, uppercase, one word at a time as it is spoken."""
     Phrase_List = Phrase_Build(Transcript_Get(Audio_Path)["Words"])
     Header_Text = (
         "[Script Info]\nScriptType: v4.00+\n"
@@ -292,7 +292,7 @@ def Captions_Ass_Write(Audio_Path: Path, Audio_Sec: float, Ass_Path: Path) -> in
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
         "MarginR, MarginV, Encoding\n"
         f"Style: Caption,Arial Black,{Caption_Font_Size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
-        "1,0,0,0,100,100,0,0,1,5,2,5,90,90,0,1\n\n"
+        "1,0,0,0,100,100,0,0,1,4,2,5,90,90,0,1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     Event_Lines = []

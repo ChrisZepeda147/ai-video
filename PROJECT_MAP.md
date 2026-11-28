@@ -89,7 +89,7 @@ Discovery: `/discover` → `POST /api/discovery/discover` → `engine.run_multi_
 | `pull_and_import` | `scripts/discovery/shared_library.py` | Import brother packages | Owner from `SHARED_LIBRARY_EXPORT_OWNER` |
 | `run_brother_sync_tick` | `scripts/discovery/brother_code_sync.py` | Auto pull code | Only if `BROTHER_AUTO_PULL` / auto sync on |
 | `Clip_Select`, `Segment_Build`, `Video_Render` | `scripts/mix_montage.py` | Parse clip spec (`12,45,100-120`), plan cuts (least-used first), encode each cut to 1080x1920 then concat + audio | Usage `data/mix_used.json`; durations cached `data/mix_duration_cache.json`; `--plan` re-renders an edited plan; `--full-clips` plays clips whole, trims only the last |
-| `Transcript_Get`, `Phrase_Build`, `Captions_Ass_Write` | `scripts/mix_montage.py` | faster-whisper word timings → 1–3 word uppercase phrases → centered ASS burned in the final encode | On by default (`--no-captions`); transcripts cached `data/mix_transcripts/`; audio decoded via ffmpeg because faster-whisper's PyAV call breaks on the installed `av`; deps `scripts/requirements-mix.txt` |
+| `Transcript_Get`, `Phrase_Build`, `Captions_Ass_Write` | `scripts/mix_montage.py` | faster-whisper word timings → one uppercase word at a time (58px) → centered ASS burned in the final encode | On by default (`--no-captions`); transcripts cached `data/mix_transcripts/`; audio decoded via ffmpeg because faster-whisper's PyAV call breaks on the installed `av`; deps `scripts/requirements-mix.txt` |
 | `publish_job` | `scripts/discovery/publishing/jobs.py` | Upload one job | `DISCOVERY_PUBLISH_DRY_RUN` |
 
 ## 6. Config / state / storage
