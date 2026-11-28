@@ -88,7 +88,7 @@ Discovery: `/discover` → `POST /api/discovery/discover` → `engine.run_multi_
 | `check_reuse` | `scripts/discovery/production_library.py` | Blocks reused speech/B-roll | Also `content_reuse.py`, `content/used.json` |
 | `pull_and_import` | `scripts/discovery/shared_library.py` | Import brother packages | Owner from `SHARED_LIBRARY_EXPORT_OWNER` |
 | `run_brother_sync_tick` | `scripts/discovery/brother_code_sync.py` | Auto pull code | Only if `BROTHER_AUTO_PULL` / auto sync on |
-| `Clip_Select`, `Segment_Build`, `Video_Render` | `scripts/mix_montage.py` | Parse clip spec (`12,45,100-120`), plan cuts (least-used first), encode each cut to 1080x1920 then concat + audio | Usage `data/mix_used.json`; durations cached `data/mix_duration_cache.json`; `--plan` re-renders an edited plan |
+| `Clip_Select`, `Segment_Build`, `Video_Render` | `scripts/mix_montage.py` | Parse clip spec (`12,45,100-120`), plan cuts (least-used first), encode each cut to 1080x1920 then concat + audio | Usage `data/mix_used.json`; durations cached `data/mix_duration_cache.json`; `--plan` re-renders an edited plan; `--full-clips` plays clips whole, trims only the last |
 | `publish_job` | `scripts/discovery/publishing/jobs.py` | Upload one job | `DISCOVERY_PUBLISH_DRY_RUN` |
 
 ## 6. Config / state / storage

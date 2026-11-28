@@ -229,6 +229,11 @@ def Segment_Build(
         Clip_Path = Clip_Order[Clip_Index % len(Clip_Order)]
         Clip_Index += 1
         Clip_Sec = Durations.Duration_Get(Clip_Path)
+        if Args_Value.full_clips:
+            Length_Sec = min(Clip_Sec - 0.05, Total_Sec - Filled_Sec + 0.6)
+            Segment_List.append(Segment_Plan(Clip_Path.name, 0.0, round(Length_Sec, 3)))
+            Filled_Sec += Length_Sec
+            continue
         Length_Sec = min(Rng.uniform(Args_Value.cut_min, Args_Value.cut_max), Clip_Sec - 0.1, Total_Sec - Filled_Sec + 0.6)
         if Length_Sec < 0.5:
             if Clip_Index > len(Clip_Order) * 4:
@@ -429,6 +434,7 @@ def Args_Parse(Argv: list[str] | None) -> argparse.Namespace:
     Make_Parser.add_argument("--clips", help="Clip numbers/ranges/names, e.g. 12,45,100-120 (default all)")
     Make_Parser.add_argument("--clip-count", type=int, help="Use only N clips from the selection")
     Make_Parser.add_argument("--order", choices=["random", "given"], default="random", help="given = use clips in --clips order")
+    Make_Parser.add_argument("--full-clips", action="store_true", help="Play each clip whole from its start; only the last clip is trimmed to end with the audio")
     Make_Parser.add_argument("--cut-min", type=float, default=2.0)
     Make_Parser.add_argument("--cut-max", type=float, default=3.0)
     Make_Parser.add_argument("--lut", help="LUT name from library/luts (default none)")
