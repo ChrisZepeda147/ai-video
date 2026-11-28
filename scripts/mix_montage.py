@@ -45,7 +45,7 @@ Audio_Exts = {".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg"}
 Clip_Number_Re = re.compile(r"\((\d+)\)")
 # House look: dark tone with a dark blue tint. On by default; --no-grade turns it off.
 Grade_Filter = (
-    "eq=brightness=-0.06:contrast=1.08:saturation=0.88:gamma=0.86,"
+    "eq=brightness=-0.054:contrast=1.08:saturation=0.88:gamma=0.874,"
     "colorbalance=rs=-0.02:gs=0.0:bs=0.05:rm=-0.015:gm=0.0:bm=0.03:rh=0.0:bh=0.01"
 )
 
