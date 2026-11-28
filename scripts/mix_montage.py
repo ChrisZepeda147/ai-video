@@ -213,7 +213,7 @@ def Lut_Find(Lut_Name: str | None) -> Path | None:
 
 Transcript_Root = Project_Root / "data" / "mix_transcripts"
 Whisper_Model_Name = "small"
-Caption_Font_Size = 48
+Caption_Font_Size = 34
 Caption_Words_Max = 1
 Caption_Gap_Break_Sec = 0.45
 
@@ -292,7 +292,7 @@ def Captions_Ass_Write(Audio_Path: Path, Audio_Sec: float, Ass_Path: Path) -> in
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
         "MarginR, MarginV, Encoding\n"
         f"Style: Caption,Arial,{Caption_Font_Size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
-        "0,0,0,0,100,100,0,0,1,3,1,5,90,90,0,1\n\n"
+        "0,0,0,0,100,100,0,0,1,2,1,5,90,90,0,1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     Event_Lines = []
