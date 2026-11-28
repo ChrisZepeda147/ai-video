@@ -15,9 +15,10 @@ Examples:
   python scripts/social_upload.py run-due
   python scripts/social_upload.py install-task
 
---schedule uses each site's own scheduler for TikTok, YouTube, and Facebook.
-Instagram's web uploader cannot schedule, so that post waits in
-data/publishing/post_queue.json until run-due (or the 15-minute task) publishes it.
+--schedule uses TikTok and YouTube's own schedulers.
+Facebook and Instagram scheduled posts go through Meta Business Suite
+(the Planner at business.facebook.com), signed in with the Facebook Chrome
+profile, onto No Unused Time and nounusedtime.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import facebook_browser_upload as Facebook_Mod  # noqa: E402
 import instagram_browser_upload as Instagram_Mod  # noqa: E402
+import meta_planner_upload as Meta_Mod  # noqa: E402
 import social_accounts as Accounts  # noqa: E402
 import social_caption as Caption_Mod  # noqa: E402
 import social_queue as Queue_Mod  # noqa: E402
@@ -145,8 +147,28 @@ def Post_Run(Args: argparse.Namespace) -> int:
     Caption_Text = Caption_Collect(Video_Path, Args.caption, Args.hashtags, Args.no_caption)
     if Args.schedule:
         Schedule_Mod.Schedule_Parse(Args.schedule)
+    Meta_Names = {"facebook", "instagram"}
+    Meta_Want = [Name for Name in Platforms if Name in Meta_Names]
+    Other_Names = [Name for Name in Platforms if Name not in Meta_Names]
     Results: dict[str, int] = {}
-    for Platform_Name in Platforms:
+    if Args.schedule and Meta_Want:
+        try:
+            Meta_Code = Meta_Mod.Schedule_Run(
+                Video_Path,
+                Caption_Text,
+                Args.schedule,
+                Args.profile,
+                set(Meta_Want),
+            )
+        except (SystemExit, ValueError) as Error_Caught:
+            Message_Text = Error_Caught.code if isinstance(Error_Caught, SystemExit) else Error_Caught
+            Log_Print("meta-planner", str(Message_Text))
+            Meta_Code = 1
+        for Platform_Name in Meta_Want:
+            Results[Platform_Name] = Meta_Code
+    else:
+        Other_Names = Platforms
+    for Platform_Name in Other_Names:
         try:
             Results[Platform_Name] = Platform_Post(
                 Platform_Name,

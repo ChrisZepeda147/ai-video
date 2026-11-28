@@ -67,6 +67,7 @@ class Mix_Plan:
     Grade_On: bool = True
     Captions_On: bool = True
     Hook_Text: str | None = None
+    Hook_Pos: list[int] | None = None  # [x, y] top-left of the hook block; random per video
 
 
 # ---------- tools ----------
@@ -221,9 +222,15 @@ Caption_Words_Max = 1
 Caption_Gap_Break_Sec = 0.45
 # Below this many spoken words per second the audio counts as music-only and gets a hook line instead.
 Speech_Words_Per_Sec_Min = 0.6
-# Hook line: left-aligned, wrapped to short stacked lines.
+# Hook line: left-aligned, wrapped to short stacked lines, at a random spot (top-left corner of the block).
 Hook_Line_Chars_Max = 16
 Hook_Margin_Left = 90
+Hook_X_Range = (70, 500)
+Hook_Y_Range = (260, 1450)  # keeps clear of TikTok's top bar and bottom caption/buttons
+
+
+def Hook_Pos_Pick(Rng: random.Random) -> list[int]:
+    return [Rng.randint(*Hook_X_Range), Rng.randint(*Hook_Y_Range)]
 
 
 def Hook_Wrap(Hook_Text: str) -> str:
@@ -318,7 +325,9 @@ def Hook_Pick(Used_Data: dict, Rng: random.Random) -> str:
     return min(Hook_List, key=lambda h: (Hook_Uses.get(h, 0), Rng.random()))
 
 
-def Captions_Ass_Write(Audio_Path: Path, Audio_Sec: float, Ass_Path: Path, Hook_Text: str | None = None) -> int:
+def Captions_Ass_Write(
+    Audio_Path: Path, Audio_Sec: float, Ass_Path: Path, Hook_Text: str | None = None, Hook_Pos: list[int] | None = None
+) -> int:
     """Centered white captions, black outline, uppercase, one word at a time as it is spoken.
     With Hook_Text (music-only audio): that line stays on screen the whole video instead, stacked and left-aligned."""
     if Hook_Text:
@@ -335,7 +344,7 @@ def Captions_Ass_Write(Audio_Path: Path, Audio_Sec: float, Ass_Path: Path, Hook_
         f"Style: Caption,Arial,{Caption_Font_Size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
         "0,0,0,0,100,100,0,0,1,2,1,5,90,90,0,1\n"
         f"Style: Hook,Arial,{Caption_Font_Size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
-        f"0,0,0,0,100,100,0,0,1,2,1,4,{Hook_Margin_Left},90,0,1\n\n"
+        f"0,0,0,0,100,100,0,0,1,2,1,7,{Hook_Margin_Left},90,0,1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     Event_Lines = []
@@ -345,7 +354,8 @@ def Captions_Ass_Write(Audio_Path: Path, Audio_Sec: float, Ass_Path: Path, Hook_
         Phrase_Text = Phrase_Item["Phrase_Text"].upper().replace("{", "(").replace("}", ")")
         Style_Name = "Hook" if Hook_Text else "Caption"
         if Hook_Text:
-            Phrase_Text = Hook_Wrap(Phrase_Text)
+            Pos_Tag = f"{{\\pos({Hook_Pos[0]},{Hook_Pos[1]})}}" if Hook_Pos else ""
+            Phrase_Text = Pos_Tag + Hook_Wrap(Phrase_Text)
         Start_Text = Ass_Time(Phrase_Item["Start_Sec"])
         End_Text = Ass_Time(min(Phrase_Item["End_Sec"], Audio_Sec))
         Event_Lines.append(f"Dialogue: 0,{Start_Text},{End_Text},{Style_Name},,0,0,0,,{Phrase_Text}")
@@ -441,7 +451,7 @@ def Video_Render(Plan_Value: Mix_Plan, Output_Path: Path) -> None:
         Output_Path.parent.mkdir(parents=True, exist_ok=True)
         Caption_Args: list[str] = []
         if Plan_Value.Captions_On:
-            Caption_Count = Captions_Ass_Write(Path(Plan_Value.Audio_Path), Plan_Value.Audio_Sec, Work_Dir / "captions.ass", Plan_Value.Hook_Text)
+            Caption_Count = Captions_Ass_Write(Path(Plan_Value.Audio_Path), Plan_Value.Audio_Sec, Work_Dir / "captions.ass", Plan_Value.Hook_Text, Plan_Value.Hook_Pos)
             print(f"  captions: {'hook: ' + Plan_Value.Hook_Text if Plan_Value.Hook_Text else str(Caption_Count) + ' phrases'}", flush=True)
             Caption_Args = ["-vf", "ass=captions.ass"]
         subprocess.run(
@@ -471,6 +481,7 @@ def Plan_Load(Plan_Path: Path) -> Mix_Plan:
         Grade_On=Plan_Data.get("Grade_On", True),
         Captions_On=Plan_Data.get("Captions_On", True),
         Hook_Text=Plan_Data.get("Hook_Text"),
+        Hook_Pos=Plan_Data.get("Hook_Pos"),
         Segments=[Segment_Plan(**s) for s in Plan_Data["Segments"]],
     )
 
@@ -561,6 +572,8 @@ def Command_Make(Args_Value: argparse.Namespace) -> int:
             Plan_Value.Captions_On = False
         if Args_Value.hook:
             Plan_Value.Hook_Text = Args_Value.hook
+        if Plan_Value.Hook_Text and not Plan_Value.Hook_Pos:
+            Plan_Value.Hook_Pos = Hook_Pos_Pick(random.Random(Args_Value.seed))
         Plan_Print(Plan_Value)
         if not Args_Value.dry_run:
             Out_Path = Path(Args_Value.out) if Args_Value.out else Path(Args_Value.plan).with_name(Path(Args_Value.plan).name.replace(".plan.json", "-v2.mp4"))
@@ -585,6 +598,8 @@ def Command_Make(Args_Value: argparse.Namespace) -> int:
                     Plan_Value.Hook_Text = Args_Value.hook
                 elif not Speech_Is_Present(Audio_Path, Audio_Sec):
                     Plan_Value.Hook_Text = Hook_Pick(Used_Data, Rng)
+                if Plan_Value.Hook_Text:
+                    Plan_Value.Hook_Pos = Hook_Pos_Pick(Rng)
             print(f"\n=== Mix {Mix_Index + 1}/{len(Audio_List)}")
             Plan_Print(Plan_Value)
             if Args_Value.dry_run:
