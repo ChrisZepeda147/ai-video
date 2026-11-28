@@ -213,7 +213,7 @@ def Lut_Find(Lut_Name: str | None) -> Path | None:
 
 Transcript_Root = Project_Root / "data" / "mix_transcripts"
 Whisper_Model_Name = "small"
-Caption_Font_Size = 58
+Caption_Font_Size = 48
 Caption_Words_Max = 1
 Caption_Gap_Break_Sec = 0.45
 
