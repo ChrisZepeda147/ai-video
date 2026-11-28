@@ -11,6 +11,7 @@ yourself; the script waits, then carries on.
 Examples:
   python scripts/tiktok_browser_upload.py downloads/mixes/2026-11-27/nothing.mp4 --hashtags "#fyp #motivation" --review
   python scripts/tiktok_browser_upload.py downloads/mixes/2026-11-27/nothing.mp4 --caption "stay locked in" --hashtags "#fyp"
+  python scripts/tiktok_browser_upload.py downloads/mixes/2026-11-28/thousand.mp4 --caption "..." --schedule "2026-11-28 07:00"
   python scripts/tiktok_browser_upload.py login --profile main
 
 --review fills everything and stops before Post. The window stays open so you can check it.
@@ -35,6 +36,8 @@ Video_Ext_Allow = {".mp4", ".mov", ".webm"}
 Login_Wait_Sec = 600
 Upload_Wait_Sec = 600
 Post_Wait_Sec = 180
+Schedule_Lead_Min_Min = 20
+Schedule_Lead_Max_Days = 10
 
 Privacy_Labels = {
     "everyone": ("Everyone",),
@@ -46,6 +49,7 @@ File_Input_Selector = 'input[type="file"]'
 Caption_Selector = 'div[contenteditable="true"]'
 Post_Button_Selectors = (
     'button[data-e2e="post_video_button"]',
+    'button:has-text("Schedule"):not(:has-text("Discard"))',
     'button:has-text("Post"):not(:has-text("Discard"))',
 )
 
@@ -190,6 +194,69 @@ def Privacy_Set(Browser_Page, Privacy_Name: str) -> None:
     raise Upload_Failed(f"Privacy option not found: {Privacy_Name}")
 
 
+def Schedule_Parse(Schedule_Text: str) -> dt.datetime:
+    try:
+        When_Value = dt.datetime.strptime(Schedule_Text.strip(), "%Y-%m-%d %H:%M")
+    except ValueError as Error_Caught:
+        raise SystemExit('--schedule must look like "2026-11-28 07:00" (local time)') from Error_Caught
+    if When_Value.minute % 5:
+        raise SystemExit("--schedule minutes must be a multiple of 5 (TikTok's picker)")
+    Lead_Value = When_Value - dt.datetime.now()
+    if Lead_Value < dt.timedelta(minutes=Schedule_Lead_Min_Min) or Lead_Value > dt.timedelta(days=Schedule_Lead_Max_Days):
+        raise SystemExit(f"--schedule must be {Schedule_Lead_Min_Min} min to {Schedule_Lead_Max_Days} days ahead")
+    return When_Value
+
+
+def Schedule_Day_Click(Browser_Page, When_Value: dt.datetime) -> None:
+    Month_Title = When_Value.strftime("%B")
+    for _Step_Index in range(13):
+        Header_Text = Browser_Page.locator(".month-title").first.inner_text(timeout=5_000)
+        if Month_Title in Header_Text:
+            break
+        Browser_Page.locator(".arrow").last.click()
+        Browser_Page.wait_for_timeout(400)
+    Day_Loc = Browser_Page.locator(".day-span-container .day", has_text=re.compile(rf"^{When_Value.day}$"))
+    Day_Count = Day_Loc.count()
+    if not Day_Count:
+        raise Upload_Failed(f"Calendar day {When_Value.day} not found")
+    # Trailing next-month days repeat low numbers at the end; leading prior-month days repeat high ones.
+    (Day_Loc.first if When_Value.day < 15 else Day_Loc.nth(Day_Count - 1)).click()
+
+
+def Schedule_Time_Click(Browser_Page, Side_Name: str, Value_Text: str) -> None:
+    Option_Loc = Browser_Page.locator(f".tiktok-timepicker-{Side_Name}", has_text=re.compile(rf"^{Value_Text}$")).first
+    Option_Loc.scroll_into_view_if_needed()
+    Option_Loc.click()
+    Browser_Page.wait_for_timeout(300)
+
+
+def Schedule_Set(Browser_Page, When_Value: dt.datetime) -> None:
+    Container_Loc = Browser_Page.locator('[data-e2e="schedule_container"]')
+    Container_Loc.locator('input[value="schedule"]').check(force=True)
+    Browser_Page.wait_for_timeout(1500)
+    Allow_Loc = Browser_Page.get_by_role("button", name=re.compile(r"^(Allow|Continue|Got it)$", re.I))
+    if Allow_Loc.count():
+        Allow_Loc.first.click()
+        Browser_Page.wait_for_timeout(1000)
+    Input_Loc = Container_Loc.locator("input[readonly]")
+    Input_Loc.nth(1).click()
+    Browser_Page.wait_for_timeout(800)
+    Schedule_Day_Click(Browser_Page, When_Value)
+    Browser_Page.wait_for_timeout(800)
+    Input_Loc.nth(0).click()
+    Browser_Page.wait_for_timeout(800)
+    Schedule_Time_Click(Browser_Page, "left", f"{When_Value.hour:02d}")
+    Schedule_Time_Click(Browser_Page, "right", f"{When_Value.minute:02d}")
+    Browser_Page.locator("body").click(position={"x": 5, "y": 5})
+    Browser_Page.wait_for_timeout(800)
+    Time_Text = Input_Loc.nth(0).input_value()
+    Date_Text = Input_Loc.nth(1).input_value()
+    Want_Time, Want_Date = When_Value.strftime("%H:%M"), When_Value.strftime("%Y-%m-%d")
+    if Time_Text != Want_Time or Date_Text != Want_Date:
+        raise Upload_Failed(f"Schedule shows {Date_Text} {Time_Text}, wanted {Want_Date} {Want_Time}")
+    Log_Print(f"Scheduled for {Want_Date} {Want_Time}")
+
+
 def Post_Click(Browser_Page) -> None:
     Button_Loc = Post_Button_Find(Browser_Page)
     if not Post_Button_Ready(Button_Loc):
@@ -235,6 +302,7 @@ def Upload_Run(Args: argparse.Namespace) -> int:
     if not Video_Path.is_file() or Video_Path.suffix.lower() not in Video_Ext_Allow:
         raise SystemExit(f"Not a video file: {Video_Path}")
     Caption_Text = Caption_Build(Args.caption, Args.hashtags)
+    When_Value = Schedule_Parse(Args.schedule) if Args.schedule else None
     Shot_Dir = Shot_Root / dt.date.today().isoformat() / Video_Path.stem
 
     with sync_playwright() as Playwright_Manager:
@@ -248,6 +316,8 @@ def Upload_Run(Args: argparse.Namespace) -> int:
             if Caption_Text:
                 Caption_Fill(Browser_Page, Caption_Text)
             Privacy_Set(Browser_Page, Args.privacy)
+            if When_Value:
+                Schedule_Set(Browser_Page, When_Value)
             Shot_Save(Browser_Page, Shot_Dir, "2_filled")
             if Args.review:
                 Window_Hold(Browser_Page, "Review mode: everything is filled. Click Post yourself or close the window.")
@@ -294,6 +364,7 @@ def Parser_Build() -> argparse.ArgumentParser:
     Parser_Obj.add_argument("--caption", default="", help="Caption text")
     Parser_Obj.add_argument("--hashtags", default="", help='Hashtags, e.g. "#fyp #motivation"')
     Parser_Obj.add_argument("--privacy", choices=sorted(Privacy_Labels), default="everyone")
+    Parser_Obj.add_argument("--schedule", default="", help='Post later, local time "YYYY-MM-DD HH:MM" (5-min steps, 20 min to 10 days ahead)')
     Parser_Obj.add_argument("--review", action="store_true", help="Fill everything, stop before Post")
     Parser_Obj.add_argument("--keep-open", action="store_true", help="Leave the window open on failure")
     Parser_Obj.add_argument("--check", action="store_true", help="With 'login': only report signed in or out")

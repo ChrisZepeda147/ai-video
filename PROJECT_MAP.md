@@ -26,7 +26,7 @@ Short-form video factory. Python pipelines mix stripped audio with the Dark Luxu
 | `scripts/discovery/` | Core Python package: store, catalog, jobs, weekly, publishing, analytics |
 | `scripts/*.py` (top level) | Pipeline programs (`mix_montage`, `speech_*`, `imessage_*`, `build_*`; `broll_*`, `montage_*`, `motivation_*` legacy) |
 | `scripts/mix_montage.py` | **Default montage.** Any audio (`library/audio/`) + any Dark Luxury clips (`library/broll/`), optional LUT, saves `.plan.json` |
-| `scripts/tiktok_browser_upload.py` | **TikTok posting.** Drives tiktok.com/tiktokstudio/upload in Chrome with the signed-in profile `data/publishing/tiktok_browser_profiles/main` (no API keys, no app review). `--review` stops before Post; screenshots `data/publishing/upload_shots/` |
+| `scripts/tiktok_browser_upload.py` | **TikTok posting.** Drives tiktok.com/tiktokstudio/upload in Chrome with the signed-in profile `data/publishing/tiktok_browser_profiles/main` (no API keys, no app review). `--schedule "YYYY-MM-DD HH:MM"` queues it in TikTok Studio (local time, 5-min steps, 20 min–10 days ahead); `--review` stops before Post; screenshots `data/publishing/upload_shots/` |
 | `library/` | Gitignored media: `broll/` (430 Dark Luxury 4K vertical clips), `luts/`, `audio/` (435 stripped mp3s), `rejected/` (clips never to use; move a clip here to drop it) |
 | `scripts/source_inbox/` | URL-list downloader into `downloads/inbox/` |
 | `scripts/*.ps1` | Start/stop dev, weekly scheduled task, brother sync, pause production |
