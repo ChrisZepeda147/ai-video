@@ -43,10 +43,10 @@ Frame_Height = 1920
 Frame_Rate = 30
 Audio_Exts = {".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg"}
 Clip_Number_Re = re.compile(r"\((\d+)\)")
-# House look: darker tone with a slight purple tint. On by default; --no-grade turns it off.
+# House look: dark tone with a dark blue tint. On by default; --no-grade turns it off.
 Grade_Filter = (
-    "eq=brightness=-0.04:contrast=1.06:saturation=0.9:gamma=0.92,"
-    "colorbalance=rs=0.07:gs=-0.04:bs=0.07:rm=0.05:gm=-0.04:bm=0.05:rh=0.02:gh=-0.01:bh=0.02"
+    "eq=brightness=-0.06:contrast=1.08:saturation=0.88:gamma=0.86,"
+    "colorbalance=rs=-0.04:gs=-0.01:bs=0.10:rm=-0.03:gm=0.0:bm=0.06:rh=-0.01:bh=0.02"
 )
 
 
@@ -337,7 +337,7 @@ def Output_Path_Pick(Args_Value: argparse.Namespace, Audio_Path: Path, Mix_Index
 
 def Plan_Print(Plan_Value: Mix_Plan) -> None:
     Clip_Set = {s.Clip_Name for s in Plan_Value.Segments}
-    print(f"Audio: {Path(Plan_Value.Audio_Path).name} ({Plan_Value.Audio_Sec:.1f}s)  LUT: {Plan_Value.Lut_Name or 'none'}  Grade: {'dark purple' if Plan_Value.Grade_On else 'off'}")
+    print(f"Audio: {Path(Plan_Value.Audio_Path).name} ({Plan_Value.Audio_Sec:.1f}s)  LUT: {Plan_Value.Lut_Name or 'none'}  Grade: {'dark blue' if Plan_Value.Grade_On else 'off'}")
     print(f"Segments: {len(Plan_Value.Segments)} from {len(Clip_Set)} clips")
     for Segment_Item in Plan_Value.Segments:
         print(f"  {Segment_Item.Start_Sec:7.2f} +{Segment_Item.Length_Sec:4.2f}s  {Segment_Item.Clip_Name}")
@@ -445,7 +445,7 @@ def Args_Parse(Argv: list[str] | None) -> argparse.Namespace:
     Make_Parser.add_argument("--clips", help="Clip numbers/ranges/names, e.g. 12,45,100-120 (default all)")
     Make_Parser.add_argument("--clip-count", type=int, help="Use only N clips from the selection")
     Make_Parser.add_argument("--order", choices=["random", "given"], default="random", help="given = use clips in --clips order")
-    Make_Parser.add_argument("--no-grade", action="store_true", help="Skip the default dark purple grade")
+    Make_Parser.add_argument("--no-grade", action="store_true", help="Skip the default dark blue grade")
     Make_Parser.add_argument("--full-clips", action="store_true", help="Play each clip whole from its start; only the last clip is trimmed to end with the audio")
     Make_Parser.add_argument("--cut-min", type=float, default=2.0)
     Make_Parser.add_argument("--cut-max", type=float, default=3.0)

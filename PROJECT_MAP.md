@@ -108,7 +108,7 @@ Discovery: `/discover` → `POST /api/discovery/discover` → `engine.run_multi_
 - No content reuse: check `content_reuse.py list` / `check_reuse` before new stories or B-roll.
 - New identifiers use `Subject_Action` naming (`.cursor/rules/subject-action-naming.mdc`); older code is snake_case.
 - `web/AGENTS.md`: Next.js version has breaking changes; read its docs before editing web code.
-- House look: every render gets the dark + slight purple grade (`mix_montage.py:Grade_Filter`, on by default, `--no-grade` to skip). Use the same filter in any other render.
+- House look: every render gets the dark blue grade (`mix_montage.py:Grade_Filter`, on by default, `--no-grade` to skip). Use the same filter in any other render.
 - B-roll default: `library/broll/Dark Luxury (N).mp4`, picked by N. Audio: `library/audio/<name>.mp3`. Build with `mix_montage.py`.
 - YouTube B-roll scraping is retired. `broll_*`, `build_motivation_job.py --broll-query` are legacy (still imported by weekly/direct montage). Speech download (`speech_*`) stays.
 - `caption-clean/finished/` and `old videos/` are empty; old B-roll was deleted 2026-11-27.
