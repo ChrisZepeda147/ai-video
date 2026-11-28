@@ -8,6 +8,7 @@ caption-clean/
 library/
 data/mix_used.json
 data/mix_duration_cache.json
+data/mix_transcripts/
 upscale/
 # Local map. Stays on disk when the sync stashes other untracked files.
 /FOLDER-MAP.md

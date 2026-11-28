@@ -64,6 +64,7 @@ class Mix_Plan:
     Lut_Name: str | None
     Segments: list[Segment_Plan]
     Grade_On: bool = True
+    Captions_On: bool = True
 
 
 # ---------- tools ----------
@@ -208,6 +209,104 @@ def Lut_Find(Lut_Name: str | None) -> Path | None:
     return Lut_Match[0]
 
 
+# ---------- captions ----------
+
+Transcript_Root = Project_Root / "data" / "mix_transcripts"
+Whisper_Model_Name = "small"
+Caption_Font_Size = 84
+Caption_Words_Max = 3
+Caption_Gap_Break_Sec = 0.45
+
+
+def Transcript_Get(Audio_Path: Path) -> dict:
+    """Word timings for an audio file, cached in data/mix_transcripts/."""
+    Cache_Path = Transcript_Root / f"{Slug_Make(Audio_Path.stem)}-{Audio_Path.stat().st_size}.json"
+    if Cache_Path.is_file():
+        return json.loads(Cache_Path.read_text(encoding="utf-8"))
+    import numpy
+    from faster_whisper import WhisperModel
+
+    print(f"  transcribing {Audio_Path.name} ...", flush=True)
+    # Decode with ffmpeg (16 kHz mono float) so faster-whisper never touches PyAV.
+    Pcm_Bytes = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(Audio_Path), "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    Audio_Samples = numpy.frombuffer(Pcm_Bytes, dtype=numpy.float32)
+    Whisper_Model = WhisperModel(Whisper_Model_Name, device="cpu", compute_type="int8")
+    Segment_Iter, _ = Whisper_Model.transcribe(Audio_Samples, word_timestamps=True, vad_filter=True)
+    Word_List = [
+        {"Word_Text": w.word.strip(), "Start_Sec": round(w.start, 3), "End_Sec": round(w.end, 3)}
+        for s in Segment_Iter
+        for w in (s.words or [])
+        if w.word.strip()
+    ]
+    Transcript_Data = {"Words": Word_List}
+    Json_Save(Cache_Path, Transcript_Data)
+    return Transcript_Data
+
+
+def Phrase_Build(Word_List: list[dict]) -> list[dict]:
+    """Group words into short phrases; break on punctuation, long pauses, or Caption_Words_Max."""
+    Phrase_List: list[dict] = []
+    Current_Words: list[dict] = []
+    for Word_Index, Word_Item in enumerate(Word_List):
+        Current_Words.append(Word_Item)
+        Next_Item = Word_List[Word_Index + 1] if Word_Index + 1 < len(Word_List) else None
+        Ends_Clause = Word_Item["Word_Text"][-1:] in ".,!?;:"
+        Long_Gap = Next_Item is not None and Next_Item["Start_Sec"] - Word_Item["End_Sec"] > Caption_Gap_Break_Sec
+        if Next_Item is None or Ends_Clause or Long_Gap or len(Current_Words) >= Caption_Words_Max:
+            Phrase_List.append(
+                {
+                    "Phrase_Text": " ".join(w["Word_Text"] for w in Current_Words),
+                    "Start_Sec": Current_Words[0]["Start_Sec"],
+                    "End_Sec": Current_Words[-1]["End_Sec"],
+                }
+            )
+            Current_Words = []
+    for Phrase_Index, Phrase_Item in enumerate(Phrase_List[:-1]):
+        Next_Start = Phrase_List[Phrase_Index + 1]["Start_Sec"]
+        Phrase_Item["End_Sec"] = min(Next_Start, Phrase_Item["End_Sec"] + 0.6)
+    if Phrase_List:
+        Phrase_List[-1]["End_Sec"] += 0.4
+    return Phrase_List
+
+
+def Ass_Time(Seconds_Value: float) -> str:
+    Centi_Total = max(0, int(round(Seconds_Value * 100)))
+    Hours_Value, Centi_Rest = divmod(Centi_Total, 360000)
+    Minutes_Value, Centi_Rest = divmod(Centi_Rest, 6000)
+    Secs_Value, Centi_Value = divmod(Centi_Rest, 100)
+    return f"{Hours_Value}:{Minutes_Value:02d}:{Secs_Value:02d}.{Centi_Value:02d}"
+
+
+def Captions_Ass_Write(Audio_Path: Path, Audio_Sec: float, Ass_Path: Path) -> int:
+    """Centered white captions, black outline, uppercase, 1-3 words at a time."""
+    Phrase_List = Phrase_Build(Transcript_Get(Audio_Path)["Words"])
+    Header_Text = (
+        "[Script Info]\nScriptType: v4.00+\n"
+        f"PlayResX: {Frame_Width}\nPlayResY: {Frame_Height}\nWrapStyle: 0\n\n"
+        "[V4+ Styles]\n"
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+        "MarginR, MarginV, Encoding\n"
+        f"Style: Caption,Arial Black,{Caption_Font_Size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
+        "1,0,0,0,100,100,0,0,1,5,2,5,90,90,0,1\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+    )
+    Event_Lines = []
+    for Phrase_Item in Phrase_List:
+        if Phrase_Item["Start_Sec"] >= Audio_Sec:
+            continue
+        Phrase_Text = Phrase_Item["Phrase_Text"].upper().replace("{", "(").replace("}", ")")
+        Start_Text = Ass_Time(Phrase_Item["Start_Sec"])
+        End_Text = Ass_Time(min(Phrase_Item["End_Sec"], Audio_Sec))
+        Event_Lines.append(f"Dialogue: 0,{Start_Text},{End_Text},Caption,,0,0,0,,{Phrase_Text}")
+    Ass_Path.write_text(Header_Text + "\n".join(Event_Lines) + "\n", encoding="utf-8")
+    return len(Event_Lines)
+
+
 # ---------- planning + render ----------
 
 
@@ -291,18 +390,26 @@ def Video_Render(Plan_Value: Mix_Plan, Output_Path: Path) -> None:
             Part_Lines.append(f"file '{Part_Path.as_posix()}'")
         List_Path = Work_Dir / "parts.txt"
         List_Path.write_text("\n".join(Part_Lines), encoding="utf-8")
+        Output_Path = Output_Path.resolve()
         Output_Path.parent.mkdir(parents=True, exist_ok=True)
+        Caption_Args: list[str] = []
+        if Plan_Value.Captions_On:
+            Caption_Count = Captions_Ass_Write(Path(Plan_Value.Audio_Path), Plan_Value.Audio_Sec, Work_Dir / "captions.ass")
+            print(f"  captions: {Caption_Count} phrases", flush=True)
+            Caption_Args = ["-vf", "ass=captions.ass"]
         subprocess.run(
             [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                 "-f", "concat", "-safe", "0", "-i", str(List_Path),
-                "-i", Plan_Value.Audio_Path,
+                "-i", str(Path(Plan_Value.Audio_Path).resolve()),
                 "-map", "0:v", "-map", "1:a",
+                *Caption_Args,
                 "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-c:a", "aac", "-b:a", "192k",
                 "-t", str(Plan_Value.Audio_Sec), "-movflags", "+faststart",
                 str(Output_Path),
             ],
             check=True,
+            cwd=Work_Dir,
         )
     finally:
         shutil.rmtree(Work_Dir, ignore_errors=True)
@@ -315,6 +422,7 @@ def Plan_Load(Plan_Path: Path) -> Mix_Plan:
         Audio_Sec=Plan_Data["Audio_Sec"],
         Lut_Name=Plan_Data.get("Lut_Name"),
         Grade_On=Plan_Data.get("Grade_On", True),
+        Captions_On=Plan_Data.get("Captions_On", True),
         Segments=[Segment_Plan(**s) for s in Plan_Data["Segments"]],
     )
 
@@ -396,6 +504,8 @@ def Command_Make(Args_Value: argparse.Namespace) -> int:
             Plan_Value.Lut_Name = None if Args_Value.lut.lower() == "none" else Args_Value.lut
         if Args_Value.no_grade:
             Plan_Value.Grade_On = False
+        if Args_Value.no_captions:
+            Plan_Value.Captions_On = False
         Plan_Print(Plan_Value)
         if not Args_Value.dry_run:
             Out_Path = Path(Args_Value.out) if Args_Value.out else Path(Args_Value.plan).with_name(Path(Args_Value.plan).name.replace(".plan.json", "-v2.mp4"))
@@ -414,7 +524,7 @@ def Command_Make(Args_Value: argparse.Namespace) -> int:
         for Mix_Index, Audio_Path in enumerate(Audio_List):
             Audio_Sec = Durations.Duration_Get(Audio_Path)
             Segment_List = Segment_Build(Clip_Pool, Audio_Sec, Args_Value, Used_Data, Durations, Rng)
-            Plan_Value = Mix_Plan(str(Audio_Path.resolve()), round(Audio_Sec, 3), Args_Value.lut, Segment_List, not Args_Value.no_grade)
+            Plan_Value = Mix_Plan(str(Audio_Path.resolve()), round(Audio_Sec, 3), Args_Value.lut, Segment_List, not Args_Value.no_grade, not Args_Value.no_captions)
             print(f"\n=== Mix {Mix_Index + 1}/{len(Audio_List)}")
             Plan_Print(Plan_Value)
             if Args_Value.dry_run:
@@ -445,6 +555,7 @@ def Args_Parse(Argv: list[str] | None) -> argparse.Namespace:
     Make_Parser.add_argument("--clips", help="Clip numbers/ranges/names, e.g. 12,45,100-120 (default all)")
     Make_Parser.add_argument("--clip-count", type=int, help="Use only N clips from the selection")
     Make_Parser.add_argument("--order", choices=["random", "given"], default="random", help="given = use clips in --clips order")
+    Make_Parser.add_argument("--no-captions", action="store_true", help="Skip the centered word captions")
     Make_Parser.add_argument("--no-grade", action="store_true", help="Skip the default dark blue grade")
     Make_Parser.add_argument("--full-clips", action="store_true", help="Play each clip whole from its start; only the last clip is trimmed to end with the audio")
     Make_Parser.add_argument("--cut-min", type=float, default=2.0)

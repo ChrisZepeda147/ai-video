@@ -1,0 +1,3 @@
+# scripts/mix_montage.py captions (word timings)
+faster-whisper>=1.2
+numpy
