@@ -41,10 +41,22 @@ def Box_Replace(Browser_Page, Locator_Obj, Text_Value: str) -> None:
 
 
 def File_Set(Browser_Page, Video_Path: Path) -> None:
-    Browser_Page.goto("https://www.youtube.com/upload", wait_until="domcontentloaded", timeout=60_000)
-    Browser_Page.locator('input[type="file"]').first.wait_for(state="attached", timeout=60_000)
+    Browser_Page.goto("https://studio.youtube.com", wait_until="domcontentloaded", timeout=60_000)
+    Browser_Page.wait_for_timeout(2500)
+    File_Loc = Browser_Page.locator('input[type="file"]')
+    if not File_Loc.count():
+        Browser_Page.get_by_role("button", name="Create").click()
+        Browser_Page.wait_for_timeout(600)
+        Upload_Loc = Browser_Page.get_by_text(re.compile(r"^Upload videos$", re.I))
+        if Upload_Loc.count():
+            Upload_Loc.first.click()
+        else:
+            Browser_Page.get_by_role("menuitem", name=re.compile(r"Upload videos", re.I)).first.click()
+        Browser_Page.wait_for_timeout(1000)
+    File_Loc = Browser_Page.locator('input[type="file"]')
+    File_Loc.first.wait_for(state="attached", timeout=30_000)
     Log_Print(f"Uploading {Video_Path.name}")
-    Browser_Page.locator('input[type="file"]').first.set_input_files(str(Video_Path))
+    File_Loc.first.set_input_files(str(Video_Path))
     Browser_Page.locator("#title-textarea #textbox").first.wait_for(state="visible", timeout=120_000)
 
 

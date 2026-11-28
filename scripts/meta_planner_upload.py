@@ -40,14 +40,29 @@ def Shot_Save(Browser_Page, Shot_Dir: Path, Shot_Name: str) -> None:
 
 
 def Popup_Close(Browser_Page) -> None:
-    Done_Loc = Browser_Page.get_by_role("button", name=re.compile(r"^Done$", re.I))
-    if not Done_Loc.count():
-        return
-    try:
-        Done_Loc.first.click(timeout=3000)
-        Browser_Page.wait_for_timeout(400)
-    except Exception:
-        return
+    for Name_Text in ("Done", "Not now", "Not Now"):
+        Button_Loc = Browser_Page.get_by_role("button", name=re.compile(rf"^{Name_Text}$", re.I))
+        if not Button_Loc.count():
+            continue
+        try:
+            Button_Loc.first.click(timeout=3000)
+            Browser_Page.wait_for_timeout(400)
+        except Exception:
+            return
+
+
+def Reel_Advance(Browser_Page) -> None:
+    for _Step in range(3):
+        if Browser_Page.get_by_role("switch", name="Set date and time").count():
+            return
+        if Browser_Page.get_by_role("checkbox", name="Set date and time").count():
+            return
+        Next_Loc = Browser_Page.get_by_role("button", name=re.compile(r"^Next$", re.I))
+        if not Next_Loc.count():
+            return
+        Next_Loc.last.click()
+        Browser_Page.wait_for_timeout(2000)
+        Popup_Close(Browser_Page)
 
 
 def Composer_Open(Browser_Page) -> None:
@@ -105,6 +120,11 @@ def Caption_Fill(Browser_Page, Caption_Text: str) -> None:
 
 
 def Schedule_Switch(Browser_Page) -> None:
+    Tab_Loc = Browser_Page.get_by_role("button", name=re.compile(r"^Schedule$", re.I))
+    if Tab_Loc.count():
+        Tab_Loc.first.click()
+        Browser_Page.wait_for_timeout(800)
+        return
     Switch_Loc = Browser_Page.get_by_role("switch", name="Set date and time")
     if not Switch_Loc.count():
         Switch_Loc = Browser_Page.get_by_role("checkbox", name="Set date and time")
@@ -125,20 +145,37 @@ def Field_At(Browser_Page, Label_Text: str, Index: int):
     return Locator_Obj.nth(Index)
 
 
+def Box_Type(Browser_Page, Locator_Obj, Text_Value: str) -> None:
+    Locator_Obj.click()
+    Browser_Page.keyboard.press("Control+A")
+    Browser_Page.keyboard.type(Text_Value, delay=25)
+    Browser_Page.keyboard.press("Enter")
+    Browser_Page.wait_for_timeout(400)
+
+
 def Clock_Fill(Browser_Page, Index: int, When_Value: dt.datetime) -> None:
-    Date_Text = When_Value.strftime("%m/%d/%Y")
+    Date_Text = When_Value.strftime("%b %d, %Y").replace(" 0", " ")
     Hour_Text = When_Value.strftime("%I").lstrip("0")
     Minute_Text = f"{When_Value.minute:02d}"
     Meridiem_Text = When_Value.strftime("%p")
-    Field_At(Browser_Page, "mm/dd/yyyy", Index).fill(Date_Text)
-    Field_At(Browser_Page, "hours", Index).fill(Hour_Text)
-    Field_At(Browser_Page, "minutes", Index).fill(Minute_Text)
-    Meridiem_Loc = Field_At(Browser_Page, "meridiem", Index)
-    Meridiem_Loc.fill(Meridiem_Text)
-    Meridiem_Loc.press("Enter")
-    Shown_Date = Field_At(Browser_Page, "mm/dd/yyyy", Index).input_value()
-    if Date_Text not in Shown_Date:
+    Date_Loc = Field_At(Browser_Page, "mm/dd/yyyy", Index)
+    Box_Type(Browser_Page, Date_Loc, Date_Text)
+    Shown_Date = Date_Loc.input_value()
+    Month_Text = When_Value.strftime("%b")
+    Numeric_Date = When_Value.strftime("%m/%d/%Y")
+    Day_Hit = re.search(rf"\b{When_Value.day}\b", Shown_Date) is not None
+    if Numeric_Date not in Shown_Date and not (Month_Text in Shown_Date and Day_Hit):
         raise Upload_Failed(f"Planner date shows {Shown_Date}, wanted {Date_Text}")
+    Hour_Loc = Field_At(Browser_Page, "hours", Index)
+    Hour_Loc.click()
+    Browser_Page.keyboard.press("Control+A")
+    Browser_Page.keyboard.type(Hour_Text, delay=25)
+    Browser_Page.keyboard.press("Tab")
+    Browser_Page.keyboard.type(Minute_Text, delay=25)
+    Browser_Page.keyboard.press("Tab")
+    Browser_Page.keyboard.type(Meridiem_Text, delay=25)
+    Browser_Page.keyboard.press("Enter")
+    Browser_Page.wait_for_timeout(400)
 
 
 def Schedule_Fill(Browser_Page, When_Value: dt.datetime, Want_Facebook: bool, Want_Instagram: bool) -> None:
@@ -152,10 +189,10 @@ def Schedule_Fill(Browser_Page, When_Value: dt.datetime, Want_Facebook: bool, Wa
 
 
 def Schedule_Click(Browser_Page) -> None:
-    Button_Loc = Browser_Page.get_by_role("button", name=re.compile(r"^Schedule$", re.I))
+    Button_Loc = Browser_Page.get_by_role("button", name=re.compile(r"^(Schedule|Share)$", re.I))
     if not Button_Loc.count():
         raise Upload_Failed("Planner Schedule button not found")
-    Button_Loc.first.click()
+    Button_Loc.last.click()
     Browser_Page.wait_for_timeout(4000)
     Log_Print("Planner accepted the schedule.")
 
@@ -187,9 +224,12 @@ def Schedule_Run(
         Composer_Open(Browser_Page)
         Target_Match(Browser_Page, Want_Facebook, Want_Instagram)
         Video_Attach(Browser_Page, Video_Path)
+        Browser_Page.wait_for_timeout(2000)
+        Popup_Close(Browser_Page)
         Shot_Save(Browser_Page, Shot_Dir, "1_file")
         if Caption_Text:
             Caption_Fill(Browser_Page, Caption_Text)
+        Reel_Advance(Browser_Page)
         Schedule_Fill(Browser_Page, When_Value, Want_Facebook, Want_Instagram)
         Shot_Save(Browser_Page, Shot_Dir, "2_filled")
         Schedule_Click(Browser_Page)
