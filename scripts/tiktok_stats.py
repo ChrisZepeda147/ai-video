@@ -248,8 +248,11 @@ def Retention_At(Retention: list, Second_Value: float) -> float | None:
 
 def Feature_Build(Post_Value: dict, Plan_List: list[dict]) -> dict:
     Views = max(Post_Value["Views"], 1)
-    Duration_Sec = max(Post_Value["Duration_Sec"], 0.1)
     Retention = Post_Value.get("Retention") or []
+    # Some items report duration 0; the retention curve's last point is the length then.
+    Duration_Sec = Post_Value["Duration_Sec"] or (Retention[-1][0] if Retention else 0)
+    if Duration_Sec < 1:
+        Duration_Sec = None
     Traffic = Post_Value.get("Traffic") or {}
     Desc_Text = Post_Value["Desc_Text"]
     Caption_Text = Hashtag_Re.sub("", Desc_Text).strip()
@@ -263,11 +266,11 @@ def Feature_Build(Post_Value: dict, Plan_List: list[dict]) -> dict:
         "Comment_Rate": Post_Value["Comments"] / Views,
         "Follow_Rate": Post_Value.get("New_Followers", 0) / Views,
         "Avg_Watch_Sec": Post_Value.get("Avg_Watch_Sec"),
-        "Watch_Pct": (Post_Value["Avg_Watch_Sec"] / Duration_Sec) if Post_Value.get("Avg_Watch_Sec") else None,
+        "Watch_Pct": (Post_Value["Avg_Watch_Sec"] / Duration_Sec) if Post_Value.get("Avg_Watch_Sec") and Duration_Sec else None,
         "Finish_Rate": Post_Value.get("Finish_Rate"),
         "Hold_1s": Retention_At(Retention, 1),
         "Hold_3s": Retention_At(Retention, 3),
-        "Hold_Half": Retention_At(Retention, Duration_Sec / 2),
+        "Hold_Half": Retention_At(Retention, Duration_Sec / 2) if Duration_Sec else None,
         "For_You_Pct": Traffic.get("For You"),
         "Search_Pct": Traffic.get("Search"),
         "Duration_Sec": Duration_Sec,
@@ -283,7 +286,7 @@ def Feature_Build(Post_Value: dict, Plan_List: list[dict]) -> dict:
         "Audio_Name": Path(Plan_Value["Audio_Path"]).stem if Plan_Value else None,
         "Hook_Only": bool(Plan_Value.get("Hook_Text")) if Plan_Value else None,
         "Clip_Count": len(Plan_Value.get("Segments") or []) if Plan_Value else None,
-        "Cut_Sec": (Duration_Sec / len(Plan_Value["Segments"])) if Plan_Value and Plan_Value.get("Segments") else None,
+        "Cut_Sec": (Duration_Sec / len(Plan_Value["Segments"])) if Duration_Sec and Plan_Value and Plan_Value.get("Segments") else None,
     }
     return Feature_Map
 
@@ -437,7 +440,7 @@ def Report_Build(Snapshot: dict) -> str:
         Lines.append(
             f"| {Rank_Index}{'' if Row['Mature'] else '*'} | {Row['Score']:.2f} | {Post_Value['Views']} | {Fmt('{:.0%}', Row['Hold_3s'])} | "
             f"{Fmt('{:.0%}', Row['Watch_Pct'])} | {Post_Value['Likes']} | {Post_Value['Shares']} | {Post_Value['Saves']} | "
-            f"{Post_Value.get('New_Followers', '–')} | {Post_Value['Duration_Sec']:.0f}s | {Post_Value['Post_Local']} | "
+            f"{Post_Value.get('New_Followers', '–')} | {Fmt('{:.0f}s', Row['Duration_Sec'])} | {Post_Value['Post_Local']} | "
             f"{Row['Plan_Name'] or '–'} | [{Caption_Short}]({Post_Value['Url']}) |"
         )
     Lines += ["", f"\\* younger than {Mature_Hours}h, not used for winners/losers.", ""]
