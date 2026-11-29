@@ -217,7 +217,7 @@ def Lut_Find(Lut_Name: str | None) -> Path | None:
 
 Transcript_Root = Project_Root / "data" / "mix_transcripts"
 Whisper_Model_Name = "small"
-Caption_Font_Size = 42
+Caption_Font_Size = 64
 # Extra dim on everything outside the caption text so the ungraded letters stand out (1.0 = no dim).
 Caption_Dim_Factor = 0.6
 Caption_Dim_Filter = f"colorchannelmixer=rr={Caption_Dim_Factor}:gg={Caption_Dim_Factor}:bb={Caption_Dim_Factor}"
@@ -226,9 +226,9 @@ Caption_Gap_Break_Sec = 0.45
 # Below this many spoken words per second the audio counts as music-only and gets a hook line instead.
 Speech_Words_Per_Sec_Min = 0.6
 # Hook line: left-aligned, wrapped to short stacked lines, at a random spot (top-left corner of the block).
-Hook_Line_Chars_Max = 16
+Hook_Line_Chars_Max = 12
 Hook_Margin_Left = 90
-Hook_X_Range = (70, 500)
+Hook_X_Range = (70, 380)  # keeps a 12-char bold 64px line inside the 1080 frame
 Hook_Y_Range = (260, 1450)  # keeps clear of TikTok's top bar and bottom caption/buttons
 
 
@@ -331,7 +331,7 @@ def Hook_Pick(Used_Data: dict, Rng: random.Random) -> str:
 def Captions_Ass_Write(
     Audio_Path: Path, Audio_Sec: float, Ass_Path: Path, Hook_Text: str | None = None, Hook_Pos: list[int] | None = None
 ) -> int:
-    """Centered uppercase captions, no outline or shadow, one word at a time as it is spoken.
+    """Centered bold uppercase captions, no outline or shadow, one word at a time as it is spoken.
     The file is drawn white-on-black as a mask: the text shows the ungraded video, the rest gets the grade.
     With Hook_Text (music-only audio): that line stays on screen the whole video instead, stacked and left-aligned."""
     if Hook_Text:
@@ -346,9 +346,9 @@ def Captions_Ass_Write(
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
         "MarginR, MarginV, Encoding\n"
         f"Style: Caption,Arial,{Caption_Font_Size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
-        "0,0,0,0,100,100,0,0,1,0,0,5,90,90,0,1\n"
+        "-1,0,0,0,100,100,0,0,1,0,0,5,90,90,0,1\n"
         f"Style: Hook,Arial,{Caption_Font_Size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
-        f"0,0,0,0,100,100,0,0,1,0,0,7,{Hook_Margin_Left},90,0,1\n\n"
+        f"-1,0,0,0,100,100,0,0,1,0,0,7,{Hook_Margin_Left},90,0,1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     Event_Lines = []
