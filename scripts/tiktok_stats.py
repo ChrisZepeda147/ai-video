@@ -2,8 +2,8 @@
 """
 TikTok stats: pull every post's numbers from TikTok Studio, then learn what winners do differently.
 
-  python scripts/tiktok_stats.py scrape     # Studio → data/tiktok_stats/<date>.json + latest.json (~1 min)
-  python scripts/tiktok_stats.py report     # latest.json → data/tiktok_stats/report.md (winners vs losers)
+  python scripts/tiktok_stats.py scrape     # Studio -> data/tiktok_stats/<date>.json + latest.json (~2 min, gentle on purpose)
+  python scripts/tiktok_stats.py report     # latest.json -> data/tiktok_stats/report.md (winners vs losers)
   python scripts/tiktok_stats.py            # both
 
 Scrape uses the signed-in Chrome profile data/publishing/tiktok_browser_profiles/main and reads the
@@ -33,11 +33,22 @@ Report_Path = Stats_Root / "report.md"
 Mix_Root = Project_Root / "downloads" / "mixes"
 Content_Url = "https://www.tiktok.com/tiktokstudio/content"
 Analytics_Url = "https://www.tiktok.com/tiktokstudio/analytics/{}"
-Tab_Count = 6
+# Keep this low: too many Studio loads in a short time gets an Akamai "Access Denied" block for a while.
+Tab_Count = 2
+Tab_Stagger_Ms = 2500
+Batch_Pause_Ms = 3000
+Block_Text = "Access Denied"
 Page_Timeout_Sec = 30
 # Posts younger than this are listed but kept out of winners/losers (numbers still moving).
 Mature_Hours = 48
 Hashtag_Re = re.compile(r"#(\w+)")
+
+
+def Page_Blocked(Page_Obj) -> bool:
+    try:
+        return Block_Text in (Page_Obj.title() or "") or Block_Text in Page_Obj.inner_text("body", timeout=3000)[:300]
+    except Exception:
+        return False
 
 
 def Log_Print(Message_Text: str) -> None:
@@ -114,6 +125,13 @@ def Stats_Scrape(Tab_Total: int) -> dict:
     Detail_Map: dict[str, dict] = {}
 
     def On_Response(Response_Obj) -> None:
+        # An exception inside a sync Playwright handler kills the browser, so nothing may escape.
+        try:
+            Response_Handle(Response_Obj)
+        except Exception as Error_Caught:
+            Log_Print(f"skipped a response: {type(Error_Caught).__name__}: {Error_Caught}")
+
+    def Response_Handle(Response_Obj) -> None:
         Url_Text = Response_Obj.url
         if "/creator/manage/item_list/" not in Url_Text and "/aweme/v2/data/insight/" not in Url_Text:
             return
@@ -136,6 +154,10 @@ def Stats_Scrape(Tab_Total: int) -> dict:
         Context_Obj.on("response", On_Response)
         Page_List = list(Context_Obj.pages) or [Context_Obj.new_page()]
         Page_List[0].goto(Content_Url, wait_until="domcontentloaded", timeout=60_000)
+        Page_List[0].wait_for_timeout(2500)
+        if Page_Blocked(Page_List[0]):
+            Context_Obj.close()
+            raise SystemExit("TikTok returned Access Denied (rate limit). Wait 30-60 min, then run scrape again.")
         if "/login" in Page_List[0].url:
             raise SystemExit("TikTok profile is signed out. Run: python scripts/social_upload.py login tiktok")
         Last_Count, Stable_Rounds = -1, 0
@@ -159,12 +181,17 @@ def Stats_Scrape(Tab_Total: int) -> dict:
             for Page_Obj, Post_ID in zip(Page_List, Batch_IDs):
                 try:
                     Page_Obj.goto(Analytics_Url.format(Post_ID), wait_until="commit", timeout=60_000)
+                    Waiter_Page.wait_for_timeout(Tab_Stagger_Ms)
                 except Exception as Error_Caught:
                     Log_Print(f"{Post_ID} tab failed: {str(Error_Caught).splitlines()[0]}")
             Deadline = time.time() + Page_Timeout_Sec
             while time.time() < Deadline and not all(i in Detail_Map for i in Batch_IDs):
                 Waiter_Page.wait_for_timeout(400)
             Missed = [i for i in Batch_IDs if i not in Detail_Map]
+            if Missed and any(Page_Blocked(p) for p in Page_List if not p.is_closed()):
+                Log_Print("TikTok returned Access Denied; stopping early and saving what was read")
+                break
+            Waiter_Page.wait_for_timeout(Batch_Pause_Ms)
             if Missed:
                 Log_Print(f"no analytics yet for {', '.join(Missed)}")
         Context_Obj.close()
@@ -180,11 +207,13 @@ def Stats_Scrape(Tab_Total: int) -> dict:
 
 def Command_Scrape(Args: argparse.Namespace) -> int:
     Snapshot = Stats_Scrape(Args.tabs)
+    if not Snapshot["Posts"]:
+        raise SystemExit("Read 0 posts; latest.json left unchanged.")
     Stats_Root.mkdir(parents=True, exist_ok=True)
     Text_Value = json.dumps(Snapshot, indent=2, ensure_ascii=False)
     (Stats_Root / f"{dt.date.today().isoformat()}.json").write_text(Text_Value, encoding="utf-8")
     Latest_Path.write_text(Text_Value, encoding="utf-8")
-    Log_Print(f"saved {len(Snapshot['Posts'])} posts → {Latest_Path.relative_to(Project_Root)}")
+    Log_Print(f"saved {len(Snapshot['Posts'])} posts -> {Latest_Path.relative_to(Project_Root)}")
     return 0
 
 
@@ -428,11 +457,12 @@ def Command_Report(Args: argparse.Namespace) -> int:
     Report_Text = Report_Build(Snapshot)
     Report_Path.write_text(Report_Text, encoding="utf-8")
     print(Report_Text.split("## Top")[0].strip(), flush=True)
-    Log_Print(f"full report → {Report_Path.relative_to(Project_Root)}")
+    Log_Print(f"full report -> {Report_Path.relative_to(Project_Root)}")
     return 0
 
 
 def main(Argv: list[str] | None = None) -> int:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     Parser_Obj = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     Parser_Obj.add_argument("command", nargs="?", default="all", choices=["scrape", "report", "all"])
     Parser_Obj.add_argument("--tabs", type=int, default=Tab_Count, help="Analytics pages open at once")

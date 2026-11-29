@@ -33,3 +33,4 @@ content/used.json
 
 # Browser publishing: signed-in profiles, passwords, upload screenshots
 data/publishing/
+data/tiktok_stats/
