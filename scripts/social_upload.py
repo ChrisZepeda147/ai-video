@@ -12,7 +12,13 @@ Examples:
   python scripts/social_upload.py login
   python scripts/social_upload.py post downloads/mixes/2026-11-28/clip.mp4 --caption "Stay locked in" --hashtags "#fyp #motivation"
   python scripts/social_upload.py post clip.mp4 --schedule "2026-11-29 13:00" --platforms tiktok,youtube,instagram,facebook
+  python scripts/social_upload.py post-batch downloads/mixes/2026-11-30/batch.json
   python scripts/social_upload.py run-due
+
+Platforms run in parallel, one process per Chrome profile (scheduled Facebook +
+Instagram share the Meta Planner lane). --serial runs them one at a time.
+post-batch takes a JSON list of {Video_Path, Caption_Text, Hashtag_Text, Schedule_Text};
+each platform lane posts the videos one by one.
   python scripts/social_upload.py install-task
 
 --schedule uses TikTok and YouTube's own schedulers.
@@ -25,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -43,6 +50,7 @@ import tiktok_browser_upload as Tiktok_Mod  # noqa: E402
 import youtube_browser_upload as Youtube_Mod  # noqa: E402
 
 Task_Name = "AiVideo-Social-Post"
+Project_Root = Path(__file__).resolve().parent.parent
 
 
 def Log_Print(Platform_Name: str, Message_Text: str) -> None:
@@ -139,6 +147,33 @@ def Platform_Post(
     return Code
 
 
+Meta_Names = {"facebook", "instagram"}
+
+
+def Lane_Split(Platforms: list[str], Scheduled: bool) -> list[list[str]]:
+    """One lane per Chrome profile. Scheduled Facebook + Instagram share the Meta Planner lane."""
+    Meta_Lane = [Name for Name in Platforms if Name in Meta_Names] if Scheduled else []
+    Lanes = [Meta_Lane] if Meta_Lane else []
+    Lanes += [[Name] for Name in Platforms if Name not in Meta_Lane]
+    return Lanes
+
+
+def Lanes_Spawn(Argv_Base: list[str], Lanes: list[list[str]]) -> int:
+    """Runs each lane as its own process at the same time; each lane posts its videos one by one."""
+    Script_Path = str(Path(__file__).resolve())
+    Process_List = []
+    for Lane in Lanes:
+        Lane_Argv = [sys.executable, Script_Path, *Argv_Base, "--platforms", ",".join(Lane), "--serial"]
+        Log_Print("lanes", f"start {'+'.join(Lane)}")
+        Process_List.append((Lane, subprocess.Popen(Lane_Argv)))
+    Exit_Code = 0
+    for Lane, Process_Obj in Process_List:
+        Lane_Code = Process_Obj.wait()
+        Log_Print("lanes", f"{'+'.join(Lane)} exit {Lane_Code}")
+        Exit_Code = Exit_Code or Lane_Code
+    return Exit_Code
+
+
 def Post_Run(Args: argparse.Namespace) -> int:
     Video_Path = Path(Args.video).resolve()
     if not Video_Path.is_file():
@@ -147,7 +182,51 @@ def Post_Run(Args: argparse.Namespace) -> int:
     Caption_Text = Caption_Collect(Video_Path, Args.caption, Args.hashtags, Args.no_caption)
     if Args.schedule:
         Schedule_Mod.Schedule_Parse(Args.schedule)
-    Meta_Names = {"facebook", "instagram"}
+    Lanes = Lane_Split(Platforms, bool(Args.schedule))
+    if not Args.serial and len(Lanes) > 1:
+        Argv_Base = ["post", str(Video_Path), "--caption", Caption_Text, "--schedule", Args.schedule, "--profile", Args.profile]
+        if Args.no_caption:
+            Argv_Base.append("--no-caption")
+        return Lanes_Spawn(Argv_Base, Lanes)
+    return Post_One(Video_Path, Caption_Text, Platforms, Args.schedule, Args.profile, Args.no_caption)
+
+
+def Batch_Load(Batch_Path: Path) -> list[dict]:
+    """JSON list of {Video_Path, Caption_Text, Hashtag_Text, Schedule_Text}. Paths are relative to the repo root."""
+    Item_List = json.loads(Batch_Path.read_text(encoding="utf-8"))
+    for Item in Item_List:
+        Video_Path = (Project_Root / Item["Video_Path"]).resolve()
+        if not Video_Path.is_file():
+            raise SystemExit(f"Not a video file: {Video_Path}")
+        if Item.get("Schedule_Text"):
+            Schedule_Mod.Schedule_Parse(Item["Schedule_Text"])
+        Item["Video_Path"] = str(Video_Path)
+    return Item_List
+
+
+def Batch_Run(Args: argparse.Namespace) -> int:
+    Batch_Path = Path(Args.batch_file).resolve()
+    Item_List = Batch_Load(Batch_Path)
+    Platforms = Platform_List_Parse(Args.platforms)
+    Scheduled = all(Item.get("Schedule_Text") for Item in Item_List)
+    Lanes = Lane_Split(Platforms, Scheduled)
+    if not Args.serial and len(Lanes) > 1:
+        return Lanes_Spawn(["post-batch", str(Batch_Path), "--profile", Args.profile], Lanes)
+    Exit_Code = 0
+    for Item in Item_List:
+        Video_Path = Path(Item["Video_Path"])
+        Caption_Text = Caption_Mod.Caption_Join(Item.get("Caption_Text", ""), Item.get("Hashtag_Text", ""))
+        Caption_Text = Caption_Text or Caption_Mod.Caption_Sidecar_Read(Video_Path) or ""
+        Log_Print("batch", f"{Video_Path.name} on {','.join(Platforms)}")
+        Item_Code = Post_One(Video_Path, Caption_Text, Platforms, Item.get("Schedule_Text", ""), Args.profile, not Caption_Text)
+        Exit_Code = Exit_Code or Item_Code
+    return Exit_Code
+
+
+def Post_One(
+    Video_Path: Path, Caption_Text: str, Platforms: list[str], Schedule_Text: str, Profile_Name: str, Caption_Skip: bool
+) -> int:
+    Args = argparse.Namespace(schedule=Schedule_Text, profile=Profile_Name, no_caption=Caption_Skip)
     Meta_Want = [Name for Name in Platforms if Name in Meta_Names]
     Other_Names = [Name for Name in Platforms if Name not in Meta_Names]
     Results: dict[str, int] = {}
@@ -333,6 +412,13 @@ def Parser_Build() -> argparse.ArgumentParser:
     Post_Obj.add_argument("--schedule", default="", help='Local time "YYYY-MM-DD HH:MM"')
     Post_Obj.add_argument("--profile", default="main")
     Post_Obj.add_argument("--no-caption", action="store_true", help="Post with an empty caption")
+    Post_Obj.add_argument("--serial", action="store_true", help="One platform at a time in this process (default runs platforms in parallel)")
+
+    Batch_Obj = Sub_Obj.add_parser("post-batch", help="Post several videos; each platform runs in parallel, videos go one by one per platform")
+    Batch_Obj.add_argument("batch_file", help="JSON list of {Video_Path, Caption_Text, Hashtag_Text, Schedule_Text}")
+    Batch_Obj.add_argument("--platforms", default="tiktok,youtube,instagram,facebook")
+    Batch_Obj.add_argument("--profile", default="main")
+    Batch_Obj.add_argument("--serial", action="store_true", help="One platform at a time in this process")
 
     Sub_Obj.add_parser("run-due", help="Publish queued Instagram/Facebook posts whose time has arrived")
     Sub_Obj.add_parser("install-task", help="Run run-due every 15 minutes")
@@ -348,6 +434,8 @@ def main() -> int:
         return Login_Run(Args)
     if Args.command == "post":
         return Post_Run(Args)
+    if Args.command == "post-batch":
+        return Batch_Run(Args)
     if Args.command == "run-due":
         return Run_Due()
     if Args.command == "install-task":
