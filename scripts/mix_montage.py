@@ -217,7 +217,7 @@ def Lut_Find(Lut_Name: str | None) -> Path | None:
 
 Transcript_Root = Project_Root / "data" / "mix_transcripts"
 Whisper_Model_Name = "small"
-Caption_Font_Size = 34
+Caption_Font_Size = 42
 Caption_Words_Max = 1
 Caption_Gap_Break_Sec = 0.45
 # Below this many spoken words per second the audio counts as music-only and gets a hook line instead.
@@ -328,7 +328,8 @@ def Hook_Pick(Used_Data: dict, Rng: random.Random) -> str:
 def Captions_Ass_Write(
     Audio_Path: Path, Audio_Sec: float, Ass_Path: Path, Hook_Text: str | None = None, Hook_Pos: list[int] | None = None
 ) -> int:
-    """Centered white captions, black outline, uppercase, one word at a time as it is spoken.
+    """Centered uppercase captions, no outline or shadow, one word at a time as it is spoken.
+    The file is drawn white-on-black as a mask: the text shows the ungraded video, the rest gets the grade.
     With Hook_Text (music-only audio): that line stays on screen the whole video instead, stacked and left-aligned."""
     if Hook_Text:
         Phrase_List = [{"Phrase_Text": Hook_Text, "Start_Sec": 0.0, "End_Sec": Audio_Sec}]
@@ -342,9 +343,9 @@ def Captions_Ass_Write(
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
         "MarginR, MarginV, Encoding\n"
         f"Style: Caption,Arial,{Caption_Font_Size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
-        "0,0,0,0,100,100,0,0,1,2,1,5,90,90,0,1\n"
+        "0,0,0,0,100,100,0,0,1,0,0,5,90,90,0,1\n"
         f"Style: Hook,Arial,{Caption_Font_Size},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,"
-        f"0,0,0,0,100,100,0,0,1,2,1,7,{Hook_Margin_Left},90,0,1\n\n"
+        f"0,0,0,0,100,100,0,0,1,0,0,7,{Hook_Margin_Left},90,0,1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     Event_Lines = []
@@ -420,11 +421,28 @@ def Video_Filter(Lut_Path: Path | None, Grade_On: bool) -> str:
     return Filter_Text + ",format=yuv420p"
 
 
+def Final_Filter_Args(Captions_On: bool, Grade_On: bool, Audio_Sec: float) -> list[str]:
+    """Final-pass video args. With captions + grade: caption text is a window to the ungraded video, the rest is graded."""
+    if Captions_On and Grade_On:
+        Mask_Source = f"color=c=black:s={Frame_Width}x{Frame_Height}:r={Frame_Rate}:d={Audio_Sec + 1:.3f}"
+        Graph_Text = (
+            f"[0:v]split[Base][Raw];[Base]{Grade_Filter}[Graded];"
+            f"{Mask_Source},ass=captions.ass,format=gray[Mask];"
+            "[Raw][Mask]alphamerge[Text];"
+            "[Graded][Text]overlay=format=auto,format=yuv420p[Out]"
+        )
+        return ["-filter_complex", Graph_Text, "-map", "[Out]", "-map", "1:a"]
+    Filter_List = ([Grade_Filter] if Grade_On else []) + (["ass=captions.ass"] if Captions_On else [])
+    Vf_Args = ["-vf", ",".join(Filter_List + ["format=yuv420p"])] if Filter_List else []
+    return ["-map", "0:v", "-map", "1:a", *Vf_Args]
+
+
 def Video_Render(Plan_Value: Mix_Plan, Output_Path: Path) -> None:
     """Encode each cut to a small 1080x1920 part, then concat + add audio (keeps RAM low on 4K sources)."""
     Clip_Lookup = {c.name: c for c in Clip_All()}
     Lut_Path = Lut_Find(Plan_Value.Lut_Name)
-    Filter_Text = Video_Filter(Lut_Path, Plan_Value.Grade_On)
+    # Parts stay ungraded; the final pass grades everything except the caption text.
+    Filter_Text = Video_Filter(Lut_Path, False)
     Work_Dir = Path(tempfile.mkdtemp(prefix="mix_"))
     try:
         Part_Lines = []
@@ -449,18 +467,16 @@ def Video_Render(Plan_Value: Mix_Plan, Output_Path: Path) -> None:
         List_Path.write_text("\n".join(Part_Lines), encoding="utf-8")
         Output_Path = Output_Path.resolve()
         Output_Path.parent.mkdir(parents=True, exist_ok=True)
-        Caption_Args: list[str] = []
         if Plan_Value.Captions_On:
             Caption_Count = Captions_Ass_Write(Path(Plan_Value.Audio_Path), Plan_Value.Audio_Sec, Work_Dir / "captions.ass", Plan_Value.Hook_Text, Plan_Value.Hook_Pos)
             print(f"  captions: {'hook: ' + Plan_Value.Hook_Text if Plan_Value.Hook_Text else str(Caption_Count) + ' phrases'}", flush=True)
-            Caption_Args = ["-vf", "ass=captions.ass"]
+        Final_Args = Final_Filter_Args(Plan_Value.Captions_On, Plan_Value.Grade_On, Plan_Value.Audio_Sec)
         subprocess.run(
             [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                 "-f", "concat", "-safe", "0", "-i", str(List_Path),
                 "-i", str(Path(Plan_Value.Audio_Path).resolve()),
-                "-map", "0:v", "-map", "1:a",
-                *Caption_Args,
+                *Final_Args,
                 "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-c:a", "aac", "-b:a", "192k",
                 "-t", str(Plan_Value.Audio_Sec), "-movflags", "+faststart",
                 str(Output_Path),
