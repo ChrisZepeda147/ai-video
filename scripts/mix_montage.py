@@ -218,6 +218,9 @@ def Lut_Find(Lut_Name: str | None) -> Path | None:
 Transcript_Root = Project_Root / "data" / "mix_transcripts"
 Whisper_Model_Name = "small"
 Caption_Font_Size = 42
+# Extra dim on everything outside the caption text so the ungraded letters stand out (1.0 = no dim).
+Caption_Dim_Factor = 0.6
+Caption_Dim_Filter = f"colorchannelmixer=rr={Caption_Dim_Factor}:gg={Caption_Dim_Factor}:bb={Caption_Dim_Factor}"
 Caption_Words_Max = 1
 Caption_Gap_Break_Sec = 0.45
 # Below this many spoken words per second the audio counts as music-only and gets a hook line instead.
@@ -426,7 +429,7 @@ def Final_Filter_Args(Captions_On: bool, Grade_On: bool, Audio_Sec: float) -> li
     if Captions_On and Grade_On:
         Mask_Source = f"color=c=black:s={Frame_Width}x{Frame_Height}:r={Frame_Rate}:d={Audio_Sec + 1:.3f}"
         Graph_Text = (
-            f"[0:v]split[Base][Raw];[Base]{Grade_Filter}[Graded];"
+            f"[0:v]split[Base][Raw];[Base]{Grade_Filter},{Caption_Dim_Filter}[Graded];"
             f"{Mask_Source},ass=captions.ass,format=gray[Mask];"
             "[Raw][Mask]alphamerge[Text];"
             "[Graded][Text]overlay=format=auto,format=yuv420p[Out]"
