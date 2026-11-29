@@ -222,7 +222,7 @@ Caption_Font_Size = 64
 Caption_Dim_Factor = 0.6
 Caption_Dim_Filter = f"colorchannelmixer=rr={Caption_Dim_Factor}:gg={Caption_Dim_Factor}:bb={Caption_Dim_Factor}"
 # Inside the letters: video mixed toward white so text stays readable on dark shots (0 = true video, 1 = solid white).
-Caption_Lift_Amount = 0.45
+Caption_Lift_Amount = 0.6
 Caption_Lift_Value = f"val*{1 - Caption_Lift_Amount:.2f}+{round(255 * Caption_Lift_Amount)}"
 Caption_Lift_Filter = f"lutrgb=r='{Caption_Lift_Value}':g='{Caption_Lift_Value}':b='{Caption_Lift_Value}'"
 Caption_Words_Max = 1
