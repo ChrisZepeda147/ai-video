@@ -221,6 +221,10 @@ Caption_Font_Size = 64
 # Extra dim on everything outside the caption text so the ungraded letters stand out (1.0 = no dim).
 Caption_Dim_Factor = 0.6
 Caption_Dim_Filter = f"colorchannelmixer=rr={Caption_Dim_Factor}:gg={Caption_Dim_Factor}:bb={Caption_Dim_Factor}"
+# Inside the letters: video mixed toward white so text stays readable on dark shots (0 = true video, 1 = solid white).
+Caption_Lift_Amount = 0.45
+Caption_Lift_Value = f"val*{1 - Caption_Lift_Amount:.2f}+{round(255 * Caption_Lift_Amount)}"
+Caption_Lift_Filter = f"lutrgb=r='{Caption_Lift_Value}':g='{Caption_Lift_Value}':b='{Caption_Lift_Value}'"
 Caption_Words_Max = 1
 Caption_Gap_Break_Sec = 0.45
 # Below this many spoken words per second the audio counts as music-only and gets a hook line instead.
@@ -431,7 +435,8 @@ def Final_Filter_Args(Captions_On: bool, Grade_On: bool, Audio_Sec: float) -> li
         Graph_Text = (
             f"[0:v]split[Base][Raw];[Base]{Grade_Filter},{Caption_Dim_Filter}[Graded];"
             f"{Mask_Source},ass=captions.ass,format=gray[Mask];"
-            "[Raw][Mask]alphamerge[Text];"
+            f"[Raw]{Caption_Lift_Filter}[Lifted];"
+            "[Lifted][Mask]alphamerge[Text];"
             "[Graded][Text]overlay=format=auto,format=yuv420p[Out]"
         )
         return ["-filter_complex", Graph_Text, "-map", "[Out]", "-map", "1:a"]
