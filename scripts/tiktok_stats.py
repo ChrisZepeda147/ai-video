@@ -5,6 +5,7 @@ TikTok stats: pull every post's numbers from TikTok Studio, then learn what winn
   python scripts/tiktok_stats.py scrape     # Studio -> data/tiktok_stats/<date>.json + latest.json (~2 min, gentle on purpose)
   python scripts/tiktok_stats.py report     # latest.json -> data/tiktok_stats/report.md (winners vs losers)
   python scripts/tiktok_stats.py            # both
+  python scripts/tiktok_stats.py install-task   # run both daily at 06:30 (log: data/logs/tiktok-stats.log)
 
 Scrape uses the signed-in Chrome profile data/publishing/tiktok_browser_profiles/main and reads the
 same JSON TikTok Studio loads (content list + each video's analytics page, several tabs at once).
@@ -42,6 +43,9 @@ Page_Timeout_Sec = 30
 # Posts younger than this are listed but kept out of winners/losers (numbers still moving).
 Mature_Hours = 48
 Hashtag_Re = re.compile(r"#(\w+)")
+Task_Name = "AiVideo-TikTok-Stats"
+Task_Time = "06:30"
+Log_Path = Project_Root / "data" / "logs" / "tiktok-stats.log"
 
 
 def Page_Blocked(Page_Obj) -> bool:
@@ -464,12 +468,38 @@ def Command_Report(Args: argparse.Namespace) -> int:
     return 0
 
 
+def Task_Install() -> int:
+    """Windows task: scrape + report every day at Task_Time, output appended to Log_Path."""
+    import subprocess
+
+    Log_Path.parent.mkdir(parents=True, exist_ok=True)
+    Task_Command = f'cmd /c ""{sys.executable}" "{Path(__file__).resolve()}" >> "{Log_Path}" 2>&1"'
+    Result = subprocess.run(
+        ["schtasks", "/Create", "/TN", Task_Name, "/SC", "DAILY", "/ST", Task_Time, "/F", "/RL", "LIMITED", "/TR", Task_Command],
+        capture_output=True, text=True,
+    )
+    print((Result.stdout or Result.stderr).strip(), flush=True)
+    return Result.returncode
+
+
+def Task_Remove() -> int:
+    import subprocess
+
+    Result = subprocess.run(["schtasks", "/Delete", "/TN", Task_Name, "/F"], capture_output=True, text=True)
+    print((Result.stdout or Result.stderr).strip(), flush=True)
+    return Result.returncode
+
+
 def main(Argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     Parser_Obj = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    Parser_Obj.add_argument("command", nargs="?", default="all", choices=["scrape", "report", "all"])
+    Parser_Obj.add_argument("command", nargs="?", default="all", choices=["scrape", "report", "all", "install-task", "uninstall-task"])
     Parser_Obj.add_argument("--tabs", type=int, default=Tab_Count, help="Analytics pages open at once")
     Args = Parser_Obj.parse_args(Argv)
+    if Args.command == "install-task":
+        return Task_Install()
+    if Args.command == "uninstall-task":
+        return Task_Remove()
     if Args.command in ("scrape", "all"):
         Command_Scrape(Args)
     if Args.command in ("report", "all"):
