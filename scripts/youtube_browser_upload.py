@@ -146,7 +146,7 @@ def Upload_Wait(Browser_Page, Limit_Sec: int = 900) -> None:
         Body_Text = Browser_Page.inner_text("body")
         if re.search(r"Upload interrupted", Body_Text, re.I):
             raise Upload_Failed("YouTube says upload interrupted")
-        if not re.search(r"Uploading\s+\d+%", Body_Text, re.I):
+        if not re.search(r"Uploading\s+\d+%|\d+%\s*uploaded", Body_Text, re.I):
             Log_Print("Upload finished.")
             return
         Browser_Page.wait_for_timeout(3000)
