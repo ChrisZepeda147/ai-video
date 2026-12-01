@@ -232,7 +232,7 @@ Speech_Words_Per_Sec_Min = 0.6
 # Hook line: left-aligned, wrapped to short stacked lines, at a random spot (top-left corner of the block).
 Hook_Line_Chars_Max = 12
 Hook_Margin_Left = 90
-Hook_X_Range = (70, 380)  # keeps a 12-char bold 64px line inside the 1080 frame
+Hook_X_Range = (70, 90)  # left side of the frame (user: no centered hooks, 2026-12-01)
 Hook_Y_Range = (260, 1450)  # keeps clear of TikTok's top bar and bottom caption/buttons
 
 
