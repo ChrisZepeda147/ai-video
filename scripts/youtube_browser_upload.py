@@ -105,22 +105,52 @@ def Schedule_Apply(Browser_Page, When_Value: dt.datetime) -> None:
             raise Upload_Failed("YouTube schedule control not found")
         Radio_Loc.first.click()
     Browser_Page.wait_for_timeout(800)
+    Schedule_Fields_Set(Browser_Page, When_Value)
+
+
+def Schedule_Fields_Set(Browser_Page, When_Value: dt.datetime) -> None:
+    """Fill the open schedule panel's date + time, then read both back. Raises if either did not stick."""
     Date_Text = When_Value.strftime("%b %d, %Y").replace(" 0", " ")
     Time_Text = When_Value.strftime("%I:%M %p").lstrip("0")
-    Time_Loc = Browser_Page.get_by_role("textbox", name=re.compile(r"time", re.I))
-    if not Time_Loc.count():
-        Time_Loc = Browser_Page.get_by_text(re.compile(r"\d{1,2}:\d{2}\s*[AP]M"))
-    if Time_Loc.count():
-        Time_Loc.first.click()
-        Browser_Page.keyboard.press("Control+A")
-        Browser_Page.keyboard.type(Time_Text, delay=30)
-        Browser_Page.keyboard.press("Enter")
-        Browser_Page.wait_for_timeout(400)
-    Date_Loc = Browser_Page.locator("ytcp-date-picker input, input[aria-label*='Date' i]")
-    if Date_Loc.count():
-        Box_Replace(Browser_Page, Date_Loc.first, Date_Text)
-        Browser_Page.keyboard.press("Enter")
+    Trigger_Loc = Browser_Page.locator("#datepicker-trigger:visible").first
+    Trigger_Loc.click()
+    Browser_Page.wait_for_timeout(1200)
+    # The date box sits in a dropdown dialog behind an overlay, so focus it directly instead of clicking.
+    Focus_Hit = Browser_Page.evaluate(
+        """() => { const Box = [...document.querySelectorAll('tp-yt-paper-dialog input')]
+            .find(x => /\\d{4}/.test(x.value) && x.offsetParent);
+            if (!Box) return false; Box.focus(); Box.select(); return true; }"""
+    )
+    if not Focus_Hit:
+        raise Upload_Failed("YouTube date box not found")
+    Browser_Page.keyboard.press("Control+A")
+    Browser_Page.keyboard.type(Date_Text, delay=30)
+    Browser_Page.keyboard.press("Enter")
+    Browser_Page.wait_for_timeout(1000)
+    Time_Loc = Browser_Page.locator("#time-of-day-container input:visible").first
+    Time_Loc.click()
+    Browser_Page.keyboard.press("Control+A")
+    Browser_Page.keyboard.type(Time_Text, delay=30)
+    Browser_Page.keyboard.press("Enter")
+    Browser_Page.wait_for_timeout(1000)
+    Shown_Date = Trigger_Loc.inner_text().strip()
+    Shown_Time = Time_Loc.input_value().replace(" ", " ").strip()
+    if Shown_Date != Date_Text or Shown_Time.upper() != Time_Text.upper():
+        raise Upload_Failed(f"Schedule did not stick: shows {Shown_Date} {Shown_Time}, wanted {Date_Text} {Time_Text}")
     Log_Print(f"Scheduled for {Date_Text} {Time_Text}")
+
+
+def Upload_Wait(Browser_Page, Limit_Sec: int = 900) -> None:
+    """Keep the window open until YouTube finishes uploading; closing early leaves 'Upload interrupted'."""
+    for _Tick in range(Limit_Sec // 3):
+        Body_Text = Browser_Page.inner_text("body")
+        if re.search(r"Upload interrupted", Body_Text, re.I):
+            raise Upload_Failed("YouTube says upload interrupted")
+        if not re.search(r"Uploading\s+\d+%", Body_Text, re.I):
+            Log_Print("Upload finished.")
+            return
+        Browser_Page.wait_for_timeout(3000)
+    raise Upload_Failed(f"Upload still running after {Limit_Sec}s")
 
 
 def Public_Apply(Browser_Page) -> None:
@@ -179,6 +209,7 @@ def Upload_Run(
             Public_Apply(Browser_Page)
         Shot_Save(Browser_Page, Shot_Dir, "2_visibility")
         Done_Click(Browser_Page, bool(When_Value))
+        Upload_Wait(Browser_Page)
         Shot_Save(Browser_Page, Shot_Dir, "3_done")
         return 0
     except Exception as Error_Caught:
