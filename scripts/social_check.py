@@ -38,7 +38,7 @@ def Page_Read(Lane_Name: str, Profile_Name: str) -> str:
     Profile_Folder, Page_Url = Lane_Map[Lane_Name]
     with sync_playwright() as Playwright_Manager:
         Context_Obj = Playwright_Manager.chromium.launch_persistent_context(
-            str(Profile_Root / Profile_Folder / Profile_Name), channel="chrome", headless=False,
+            str(Profile_Root / Profile_Folder / Profile_Name), channel="chrome", headless=False, args=["--mute-audio"],
             viewport={"width": 1400, "height": 1000},
         )
         Page_Obj = Context_Obj.pages[0] if Context_Obj.pages else Context_Obj.new_page()

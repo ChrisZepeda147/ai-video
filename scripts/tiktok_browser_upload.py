@@ -82,7 +82,7 @@ def Context_Launch(Playwright_Manager, Profile_Dir: Path):
         "user_data_dir": str(Profile_Dir),
         "headless": False,
         "viewport": {"width": 1400, "height": 900},
-        "args": ["--disable-blink-features=AutomationControlled"],
+        "args": ["--disable-blink-features=AutomationControlled", "--mute-audio"],  # posting Chrome stays silent
         "ignore_default_args": ["--enable-automation"],
     }
     try:

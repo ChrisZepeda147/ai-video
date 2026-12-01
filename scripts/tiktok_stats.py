@@ -153,7 +153,7 @@ def Stats_Scrape(Tab_Total: int) -> dict:
 
     with sync_playwright() as Playwright_Manager:
         Context_Obj = Playwright_Manager.chromium.launch_persistent_context(
-            str(Profile_Path), channel="chrome", headless=False, viewport={"width": 1300, "height": 900}
+            str(Profile_Path), channel="chrome", headless=False, args=["--mute-audio"], viewport={"width": 1300, "height": 900}
         )
         Context_Obj.on("response", On_Response)
         Page_List = list(Context_Obj.pages) or [Context_Obj.new_page()]
