@@ -5,7 +5,7 @@ TikTok stats: pull every post's numbers from TikTok Studio, then learn what winn
   python scripts/tiktok_stats.py scrape     # Studio -> data/tiktok_stats/<date>.json + latest.json (~2 min, gentle on purpose)
   python scripts/tiktok_stats.py report     # latest.json -> data/tiktok_stats/report.md (winners vs losers)
   python scripts/tiktok_stats.py            # both
-  python scripts/tiktok_stats.py install-task   # run both daily at 06:30 (log: data/logs/tiktok-stats.log)
+  python scripts/tiktok_stats.py install-task   # run both daily at 10:00 (log: data/logs/tiktok-stats.log)
 
 Scrape uses the signed-in Chrome profile data/publishing/tiktok_browser_profiles/main and reads the
 same JSON TikTok Studio loads (content list + each video's analytics page, several tabs at once).
@@ -44,7 +44,7 @@ Page_Timeout_Sec = 30
 Mature_Hours = 48
 Hashtag_Re = re.compile(r"#(\w+)")
 Task_Name = "AiVideo-TikTok-Stats"
-Task_Time = "06:30"
+Task_Time = "10:00"
 Log_Path = Project_Root / "data" / "logs" / "tiktok-stats.log"
 
 
