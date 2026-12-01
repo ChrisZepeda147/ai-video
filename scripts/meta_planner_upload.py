@@ -169,8 +169,9 @@ def Date_Set(Browser_Page, Index: int, When_Value: dt.datetime) -> None:
     Browser_Page.wait_for_timeout(400)
     Shown_Date = Date_Loc.input_value()
     Numeric_Date = When_Value.strftime("%m/%d/%Y")
+    Short_Date = f"{When_Value.month}/{When_Value.day}/{When_Value.year}"  # Planner drops zero padding (12/1/2026)
     Day_Hit = re.search(rf"\b{When_Value.day}\b", Shown_Date) is not None
-    if Numeric_Date not in Shown_Date and not (When_Value.strftime("%b") in Shown_Date and Day_Hit):
+    if Numeric_Date not in Shown_Date and Short_Date not in Shown_Date and not (When_Value.strftime("%b") in Shown_Date and Day_Hit):
         raise Upload_Failed(f"Planner date shows {Shown_Date}, wanted {Date_Text}")
 
 
@@ -204,7 +205,8 @@ def Schedule_Fill(Browser_Page, When_Value: dt.datetime, Want_Facebook: bool, Wa
     for Index in range(int(Want_Facebook) + int(Want_Instagram)):
         Shown_Date = Date_Values.nth(Index).input_value()
         Numeric_Date = When_Value.strftime("%m/%d/%Y")
-        Month_Hit = Want_Text.split(",")[0] in Shown_Date or Numeric_Date in Shown_Date
+        Short_Date = f"{When_Value.month}/{When_Value.day}/{When_Value.year}"
+        Month_Hit = Want_Text.split(",")[0] in Shown_Date or Numeric_Date in Shown_Date or Short_Date in Shown_Date
         if not Month_Hit:
             raise Upload_Failed(f"Planner date did not stick. Shows {Shown_Date}, wanted {Want_Text}")
 
