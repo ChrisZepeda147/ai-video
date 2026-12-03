@@ -210,21 +210,19 @@ def Schedule_Parse(Schedule_Text: str) -> dt.datetime:
 def Schedule_Day_Click(Browser_Page, When_Value: dt.datetime) -> None:
     Month_Title = When_Value.strftime("%B")
     for _Step_Index in range(13):
-        Header_Text = Browser_Page.locator(".month-title").first.inner_text(timeout=5_000)
+        Header_Text = Browser_Page.locator(".DatePicker__titleMonth").first.inner_text(timeout=5_000)
         if Month_Title in Header_Text:
             break
-        Browser_Page.locator(".arrow").last.click()
+        Browser_Page.get_by_label("Next month").click()
         Browser_Page.wait_for_timeout(400)
-    Day_Loc = Browser_Page.locator(".day-span-container .day", has_text=re.compile(rf"^{When_Value.day}$"))
-    Day_Count = Day_Loc.count()
-    if not Day_Count:
+    Day_Loc = Browser_Page.locator('.DatePicker__day[data-outside="false"]', has_text=re.compile(rf"^{When_Value.day}$"))
+    if not Day_Loc.count():
         raise Upload_Failed(f"Calendar day {When_Value.day} not found")
-    # Trailing next-month days repeat low numbers at the end; leading prior-month days repeat high ones.
-    (Day_Loc.first if When_Value.day < 15 else Day_Loc.nth(Day_Count - 1)).click()
+    Day_Loc.first.click()
 
 
-def Schedule_Time_Click(Browser_Page, Side_Name: str, Value_Text: str) -> None:
-    Option_Loc = Browser_Page.locator(f".tiktok-timepicker-{Side_Name}", has_text=re.compile(rf"^{Value_Text}$")).first
+def Schedule_Time_Click(Browser_Page, Column_Name: str, Value_Text: str) -> None:
+    Option_Loc = Browser_Page.locator(f'[role="listbox"][aria-label="{Column_Name}"] [role="option"]', has_text=re.compile(rf"^{Value_Text}$")).first
     Option_Loc.scroll_into_view_if_needed()
     Option_Loc.click()
     Browser_Page.wait_for_timeout(300)
@@ -238,23 +236,23 @@ def Schedule_Set(Browser_Page, When_Value: dt.datetime) -> None:
     if Allow_Loc.count():
         Allow_Loc.first.click()
         Browser_Page.wait_for_timeout(1000)
-    Input_Loc = Container_Loc.locator("input[readonly]")
-    if not Input_Loc.count():
-        Path("data/publishing/upload_shots/schedule_dom.html").write_text(Container_Loc.first.inner_html(), encoding="utf-8")
-    Input_Loc.nth(1).click()
+    Date_Loc = Browser_Page.get_by_role("combobox", name="Select date")
+    Time_Loc = Browser_Page.get_by_role("combobox", name="Select time")
+    Date_Loc.click()
     Browser_Page.wait_for_timeout(800)
     Schedule_Day_Click(Browser_Page, When_Value)
     Browser_Page.wait_for_timeout(800)
-    Input_Loc.nth(0).click()
+    Time_Loc.click()
     Browser_Page.wait_for_timeout(800)
-    Schedule_Time_Click(Browser_Page, "left", f"{When_Value.hour:02d}")
-    Schedule_Time_Click(Browser_Page, "right", f"{When_Value.minute:02d}")
+    Schedule_Time_Click(Browser_Page, "Hours", f"{When_Value.hour:02d}")
+    Schedule_Time_Click(Browser_Page, "Minutes", f"{When_Value.minute:02d}")
     Browser_Page.locator("body").click(position={"x": 5, "y": 5})
     Browser_Page.wait_for_timeout(800)
-    Time_Text = Input_Loc.nth(0).input_value()
-    Date_Text = Input_Loc.nth(1).input_value()
-    Want_Time, Want_Date = When_Value.strftime("%H:%M"), When_Value.strftime("%Y-%m-%d")
-    if Time_Text != Want_Time or Date_Text != Want_Date:
+    Time_Text = Time_Loc.locator(".Picker__value").inner_text()
+    Date_Text = Date_Loc.locator(".Picker__value").inner_text()
+    Want_Time = When_Value.strftime("%H:%M")
+    Want_Date = f"{When_Value.strftime('%b')} {When_Value.day}, {When_Value.year}"
+    if Time_Text.strip() != Want_Time or Date_Text.strip() != Want_Date:
         raise Upload_Failed(f"Schedule shows {Date_Text} {Time_Text}, wanted {Want_Date} {Want_Time}")
     Log_Print(f"Scheduled for {Want_Date} {Want_Time}")
 
