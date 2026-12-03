@@ -239,6 +239,8 @@ def Schedule_Set(Browser_Page, When_Value: dt.datetime) -> None:
         Allow_Loc.first.click()
         Browser_Page.wait_for_timeout(1000)
     Input_Loc = Container_Loc.locator("input[readonly]")
+    if not Input_Loc.count():
+        Path("data/publishing/upload_shots/schedule_dom.html").write_text(Container_Loc.first.inner_html(), encoding="utf-8")
     Input_Loc.nth(1).click()
     Browser_Page.wait_for_timeout(800)
     Schedule_Day_Click(Browser_Page, When_Value)
