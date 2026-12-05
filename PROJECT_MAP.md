@@ -119,4 +119,5 @@ Discovery: `/discover` → `POST /api/discovery/discover` → `engine.run_multi_
 - B-roll default: `library/broll/Dark Luxury (N).mp4`, picked by N. Audio: `library/audio/<name>.mp3`. Build with `mix_montage.py`.
 - YouTube B-roll scraping is retired. `broll_*`, `build_motivation_job.py --broll-query` are legacy (still imported by weekly/direct montage). Speech download (`speech_*`) stays.
 - `caption-clean/finished/` and `old videos/` are empty; old B-roll was deleted 2026-11-27.
+- YouTube daily upload cap: Studio locks the details form ("Daily upload limit reached"). `youtube_browser_upload.py:Limit_Check` fails fast; the upload stays a draft. Verify the channel or wait 24h.
 - Pause all production: `npm run pause-production`.

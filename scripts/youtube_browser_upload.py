@@ -58,6 +58,17 @@ def File_Set(Browser_Page, Video_Path: Path) -> None:
     Log_Print(f"Uploading {Video_Path.name}")
     File_Loc.first.set_input_files(str(Video_Path))
     Browser_Page.locator("#title-textarea #textbox").first.wait_for(state="visible", timeout=120_000)
+    Browser_Page.wait_for_timeout(2500)
+    Limit_Check(Browser_Page)
+
+
+def Limit_Check(Browser_Page) -> None:
+    """YouTube locks the details form (title click times out) once the channel hits its daily upload cap."""
+    if Browser_Page.get_by_text(re.compile(r"Daily upload limit reached", re.I)).count():
+        raise Upload_Failed(
+            "YouTube daily upload limit reached: verify the channel in YouTube Studio or wait 24h. "
+            "The upload is left as a draft; delete it before retrying."
+        )
 
 
 def Details_Fill(Browser_Page, Title_Text: str, Caption_Text: str) -> None:
